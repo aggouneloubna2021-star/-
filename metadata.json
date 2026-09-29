@@ -1,0 +1,6 @@
+{
+  "name": "Integrated Care Platform",
+  "description": "An integrated care and patient scheduling platform designed for beneficiaries, providers, patients, and nursing coordinators.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
