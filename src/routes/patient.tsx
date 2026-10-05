@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { LOCAL_SPECIALISTS } from "./search";
+import { ExerciseVideoPlayer } from "../components/ExerciseVideoPlayer";
 
 const userRole = "patient";
 
@@ -166,9 +167,22 @@ function PatientPage() {
       }
     };
 
+    const loadProfile = () => {
+      try {
+        const stored = localStorage.getItem("patientProfile");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed.name) setNewPatientName(parsed.name);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+
     loadRequests();
     loadSentExercise();
     loadNotifications();
+    loadProfile();
     const interval = setInterval(() => {
       loadRequests();
       loadSentExercise();
@@ -292,20 +306,7 @@ function PatientPage() {
   // States for the new nursing/care booking flow inside "مساحة المريض"
   const [showNursingServices, setShowNursingServices] = useState(false);
   const [selectedNursingService, setSelectedNursingService] = useState<string | null>(null);
-  const [newPatientName, setNewPatientName] = useState(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem("patientProfile");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed.name) return parsed.name;
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    return "أحمد علي";
-  });
+  const [newPatientName, setNewPatientName] = useState("أحمد علي");
   const [newPatientAge, setNewPatientAge] = useState("");
   const [newRequestReason, setNewRequestReason] = useState("");
   const [newAllergies, setNewAllergies] = useState("");
@@ -319,8 +320,8 @@ function PatientPage() {
   // Active user type selection state: false = Child (أنا طفل), true = Adult (أنا بالغ)
   const [isAdult, setIsAdult] = useState(false);
 
-  // Collapsible Requests section state
-  const [isRequestsOpen, setIsRequestsOpen] = useState(true);
+  // Collapsible Requests section state (hidden by default on initial page open)
+  const [isRequestsOpen, setIsRequestsOpen] = useState(false);
 
   // States for Card 1 Simulation (Session Countdown)
   // 'future' = > 5 minutes, 'ready' = < 5 minutes (shows the Enter button), 'none' = no upcoming session
@@ -938,310 +939,344 @@ function PatientPage() {
     return (
       <div
         id="requests-log-section"
-        className="bg-white border-2 border-green-150 rounded-3xl p-6 shadow-md space-y-6 animate-fade-in text-right"
+        className="bg-white border-2 border-green-150 rounded-3xl p-6 shadow-md transition-all duration-300 text-right"
       >
-        <div className="flex items-center justify-between border-b pb-4 border-slate-100">
+        <div
+          onClick={() => {
+            setIsRequestsOpen(!isRequestsOpen);
+            if (!isRequestsOpen) {
+              markAllNotificationsAsRead();
+            }
+          }}
+          className={`flex items-center justify-between cursor-pointer select-none transition-all duration-200 ${
+            isRequestsOpen ? "border-b pb-4 border-slate-100" : ""
+          }`}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setIsRequestsOpen(!isRequestsOpen);
+              if (!isRequestsOpen) {
+                markAllNotificationsAsRead();
+              }
+            }
+          }}
+        >
           <div className="flex items-center gap-2">
             <span className="text-xl">📋</span>
             <h3 className="text-base font-extrabold text-slate-900">
               سجل متابعة الخدمة والطلبات المباشرة
             </h3>
           </div>
-          <button
-            onClick={() => {
-              setIsRequestsOpen(!isRequestsOpen);
-              if (!isRequestsOpen) {
-                markAllNotificationsAsRead();
-              }
-            }}
-            className="relative p-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all cursor-pointer border border-slate-200 flex items-center justify-center shadow-sm animate-pulse"
-            title="توسيع سجل المتابعة والطلبات"
-          >
-            <Bell className="h-5 w-5 text-slate-700" />
-            {notifications.some((n) => !n.isRead) && (
-              <span className="absolute top-1 right-1 h-3 w-3 rounded-full bg-red-500 border-2 border-white" />
-            )}
-          </button>
-        </div>
-
-        {isRequestsOpen && (
-          <div className="space-y-4">
-            {/* If we are showing the nursing request creation form */}
-            {showNursingServices && (
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-150 text-right mb-4">
-                {renderNursingBookingFlow()}
-              </div>
-            )}
-
-            {uniqueRequests.length > 0 ? (
-              <div className="space-y-4 animate-fade-in">
-                {uniqueRequests.map((req) => {
-                  const isPending =
-                    req.status === "pending" ||
-                    req.status === "معلق" ||
-                    req.status === "بانتظار القبول" ||
-                    req.status === "بانتظار قبول المختص" ||
-                    req.status === "بانتظار قبول مقدم الرعاية" ||
-                    req.status === "قيد الانتظار لموافقة المختص" ||
-                    req.status === "قيد الانتظار";
-                  const isAccepted = req.status === "accepted";
-                  const isExecuting = req.status === "executing";
-                  const isCompleted = req.status === "completed";
-                  const isRejected = req.status === "rejected";
-                  const isCanceled =
-                    req.status === "canceled" || req.status === "ملغي" || req.status === "إلغاء";
-
-                  const isNursingTrack =
-                    activeTabCategory === "nursing" ||
-                    getInferredCategory(req) === "nursing" ||
-                    req.serviceCategory === "nursing" ||
-                    req.specialty === "تمريض ومرافقة" ||
-                    req.service === "care";
-
-                  return (
-                    <div
-                      key={req.id}
-                      className="p-4.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4 relative text-right shadow-sm"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-right">
-                        <div className="space-y-2 text-right flex-1">
-                          <h4 className="text-sm font-black text-slate-800 flex items-center gap-2 justify-start">
-                            <span>🩺</span>
-                            <span>طلب الخدمة مع المختص:</span>
-                            <span className="text-[#0284C7]">{req.specialistName}</span>
-                          </h4>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-1 text-xs text-slate-600 font-bold">
-                            <div className="flex items-center gap-1.5 justify-start">
-                              <span>📋</span>
-                              <span className="text-slate-500">الخدمة المطلوبة:</span>
-                              <span className="text-slate-900 font-extrabold">
-                                {req.serviceType}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5 justify-start">
-                              <span>📍</span>
-                              <span className="text-slate-500">نوع الزيارة:</span>
-                              <span className="text-slate-900 font-extrabold">
-                                {req.visitType ||
-                                  (req.isHomeVisit ? "زيارة منزلية 🏠" : "حضور بالعيادة 🏥")}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5 justify-start">
-                              <span>📅</span>
-                              <span className="text-slate-500">التاريخ:</span>
-                              <span className="text-slate-900 font-extrabold">
-                                {req.date || req.selectedDate}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5 justify-start">
-                              <span>⏰</span>
-                              <span className="text-slate-500">الساعة:</span>
-                              <span className="text-slate-900 font-extrabold">
-                                {req.time || req.selectedTime}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5 col-span-1 sm:col-span-2 justify-start">
-                              <span>👤</span>
-                              <span className="text-slate-500">اسم المريض:</span>
-                              <span className="text-slate-900 font-extrabold">
-                                {req.patientName}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="self-start sm:self-center pt-2 sm:pt-0 shrink-0">
-                          {isPending && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 text-[11px] font-black border border-amber-200 shadow-sm">
-                              {isNursingTrack
-                                ? "⏳ بانتظار قبول مقدم الرعاية"
-                                : "⏳ قيد الانتظار لموافقة المختص"}
-                            </span>
-                          )}
-                          {isAccepted && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 text-[11px] font-black border border-emerald-200 shadow-sm animate-pulse">
-                              🟢 تم قبول وحجز الموعد
-                            </span>
-                          )}
-                          {isExecuting && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-800 text-[11px] font-black border border-blue-200 shadow-sm animate-pulse">
-                              🩺 جاري تنفيذ الخدمة حالياً
-                            </span>
-                          )}
-                          {isCompleted && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-800 text-[11px] font-black border border-indigo-200 shadow-sm">
-                              ✨ تم اكتمال الطلب بنجاح
-                            </span>
-                          )}
-                          {isRejected && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 text-red-800 text-[11px] font-black border border-red-200 shadow-sm">
-                              ❌ تم رفض طلب الموعد
-                            </span>
-                          )}
-                          {isCanceled && (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-black border border-slate-200 shadow-sm">
-                              ❌ تم إلغاء الموعد
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Visual Progress Steps for Accepted Requests */}
-                      {isAccepted && (
-                        <div className="space-y-3.5 bg-emerald-50/50 p-4 rounded-xl border border-emerald-100 text-right">
-                          <p className="text-xs text-emerald-800 font-extrabold flex items-center gap-1">
-                            🚀 تم قبول طلبك وجدولة موعدك بنجاح! مقدم الخدمة في الطريق إليك في الموعد
-                            المحدد.
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Visual progress for Executing Requests */}
-                      {isExecuting && (
-                        <div className="space-y-3.5 bg-blue-50/50 p-4 rounded-xl border border-blue-100 text-right">
-                          <p className="text-xs text-blue-800 font-extrabold flex items-center gap-1">
-                            🩺 المختص ينفذ الخدمة لك حالياً. نتمنى لك الشفاء العاجل!
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Visual progress for Completed Requests */}
-                      {isCompleted && (
-                        <div className="space-y-3.5 bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 text-right">
-                          <p className="text-xs text-indigo-800 font-extrabold flex items-center gap-1">
-                            ✨ تم اكتمال تقديم الخدمة بنجاح. شكراً لثقتكم بنا!
-                          </p>
-                        </div>
-                      )}
-
-                      {isCanceled && (
-                        <div className="space-y-3.5 bg-slate-50 p-4 rounded-xl border border-slate-200 text-right">
-                          <p className="text-xs text-slate-600 font-extrabold flex items-center gap-1">
-                            ⚠️ تم إلغاء هذا الموعد بنجاح وعاد الوقت متاحاً للحجز مجدداً.
-                          </p>
-                        </div>
-                      )}
-
-                      {(isPending || isAccepted) && (
-                        <div className="pt-3 border-t border-slate-100 flex justify-end">
-                          <button
-                            onClick={() => handleCancelBooking(req.id)}
-                            className="px-4 py-2 text-xs font-black text-red-650 bg-red-50/50 hover:bg-red-100/70 rounded-xl transition border border-red-150 cursor-pointer flex items-center gap-1.5 shadow-sm"
-                          >
-                            <span>إلغاء هذا الموعد ❌</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Polite notification & replacements view for Rejected Requests */}
-                      {isRejected && (
-                        <div className="space-y-3 bg-red-50/50 p-4 rounded-xl border border-red-100 text-right font-sans">
-                          <div className="space-y-1.5">
-                            <p className="text-xs text-red-800 font-black leading-relaxed flex items-center gap-1">
-                              <span>⚠️</span>
-                              <span>تم اعتذار المختص عن قبول الطلب:</span>
-                              <span className="underline text-red-900">{req.specialistName}</span>
-                            </p>
-                            <div className="text-xs text-slate-700 space-y-1.5 bg-white/75 p-3 rounded-xl border border-red-100/40 font-semibold">
-                              <div>
-                                <strong>حالة الطلب:</strong> معتذر عنه.
-                              </div>
-                              <div>
-                                <strong>سبب الاعتذار:</strong>{" "}
-                                {req.rejectionReason || "الموعد غير متاح"}
-                              </div>
-                              <div>
-                                <strong>تاريخ الرد:</strong> {req.rejectionDate || "—"}
-                              </div>
-                              <div>
-                                <strong>اسم المختص:</strong> {req.specialistName}
-                              </div>
-                            </div>
-                            <div className="bg-red-100/40 rounded-xl p-3 text-xs text-red-850 font-bold leading-relaxed border border-red-200/40">
-                              💡 <strong>رسالة مساعدة:</strong>{" "}
-                              {req.rejectionMessage || "يمكنك اختيار موعد آخر."}
-                            </div>
-                          </div>
-
-                          <p className="text-[11px] text-slate-550 font-black mt-3 border-t border-slate-100 pt-2">
-                            يرجى اختيار مختص آخر من القائمة المقترحة أدناه:
-                          </p>
-
-                          <div className="grid gap-3 sm:grid-cols-2 pt-1 text-right">
-                            {/* Filter replacement options */}
-                            {(() => {
-                              const reqCategory = getInferredCategory(req);
-                              const targetService =
-                                reqCategory === "nursing"
-                                  ? "care"
-                                  : reqCategory === "psychology"
-                                    ? "psych"
-                                    : "speech";
-                              const candidates = LOCAL_SPECIALISTS.filter(
-                                (s) => s.name !== req.specialistName && s.service === targetService,
-                              );
-                              const sorted = [...candidates].sort((a, b) => b.rating - a.rating);
-                              return sorted.slice(0, 2);
-                            })().map((alt) => (
-                              <div
-                                key={alt.id}
-                                className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm flex flex-col justify-between items-start text-right w-full"
-                              >
-                                <div className="text-right w-full">
-                                  <h5 className="text-xs font-black text-slate-855">{alt.name}</h5>
-                                  <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
-                                    {alt.specialty} • ⭐ {alt.rating}
-                                  </p>
-                                </div>
-                                <button
-                                  onClick={() => handleRebook(alt.id)}
-                                  className="mt-2 text-[10px] font-black text-white bg-[#0284C7] hover:bg-[#0274b0] py-1.5 px-3 rounded-md transition text-center cursor-pointer w-full leading-none"
-                                >
-                                  طلب حجز بديل 🔄
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Security notice regarding privacy and permission credentials */}
-                      <div className="text-[9px] text-slate-400 font-bold border-t border-slate-100 pt-2 flex justify-between font-sans">
-                        <span>🔐 نظام صلاحيات نشط لحماية بيانات المستخدمين</span>
-                        <span>معرّف الخدمة: {req.id}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : !showNursingServices ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400 gap-2">
-                <Inbox className="h-10 w-10 text-slate-300" />
-                <p className="text-xs font-bold">لا توجد طلبات في هذا القسم حالياً</p>
-              </div>
-            ) : null}
-
-            {/* Clear Log button */}
-            <div className="flex justify-start text-[11px] pt-1">
-              <button
-                onClick={() => {
-                  localStorage.removeItem("takafol_requests");
-                  localStorage.removeItem("allBookings");
-                  localStorage.removeItem("pendingBookings");
-                  localStorage.removeItem("activeNursingRequest");
-                  localStorage.removeItem("patientNotifications");
-                  setRequests([]);
-                  setActiveCareBooking(null);
-                  setShowNursingServices(false);
-                }}
-                className="text-slate-400 hover:text-slate-600 underline font-semibold cursor-pointer font-sans"
-              >
-                مسح السجل المؤقت للمحاكاة
-              </button>
+          <div className="flex items-center gap-2">
+            <div className="relative p-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all border border-slate-200 flex items-center justify-center shadow-sm">
+              <Bell className="h-5 w-5 text-slate-700" />
+              {(!notifications ||
+                notifications.length === 0 ||
+                notifications.some((n) => !n.isRead)) && (
+                <span className="absolute -top-1 -right-1 h-4 w-4 bg-red-500 rounded-full animate-pulse border-2 border-white" />
+              )}
+            </div>
+            <div className="p-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all border border-slate-200 flex items-center justify-center shadow-sm">
+              {isRequestsOpen ? (
+                <ChevronUp className="h-5 w-5 text-slate-700 transition-transform duration-300" />
+              ) : (
+                <ChevronDown className="h-5 w-5 text-slate-700 transition-transform duration-300" />
+              )}
             </div>
           </div>
-        )}
+        </div>
+
+        <div
+          className={`grid transition-all duration-300 ease-in-out ${
+            isRequestsOpen
+              ? "grid-rows-[1fr] opacity-100 mt-4"
+              : "grid-rows-[0fr] opacity-0 pointer-events-none mt-0"
+          }`}
+        >
+          <div className="overflow-hidden">
+            <div className="space-y-4 pt-1">
+              {/* If we are showing the nursing request creation form */}
+              {showNursingServices && (
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-150 text-right mb-4">
+                  {renderNursingBookingFlow()}
+                </div>
+              )}
+
+              {uniqueRequests.length > 0 ? (
+                <div className="space-y-4 animate-fade-in">
+                  {uniqueRequests.map((req) => {
+                    const isPending =
+                      req.status === "pending" ||
+                      req.status === "معلق" ||
+                      req.status === "بانتظار القبول" ||
+                      req.status === "بانتظار قبول المختص" ||
+                      req.status === "بانتظار قبول مقدم الرعاية" ||
+                      req.status === "قيد الانتظار لموافقة المختص" ||
+                      req.status === "قيد الانتظار";
+                    const isAccepted = req.status === "accepted";
+                    const isExecuting = req.status === "executing";
+                    const isCompleted = req.status === "completed";
+                    const isRejected = req.status === "rejected";
+                    const isCanceled =
+                      req.status === "canceled" || req.status === "ملغي" || req.status === "إلغاء";
+
+                    const isNursingTrack =
+                      activeTabCategory === "nursing" ||
+                      getInferredCategory(req) === "nursing" ||
+                      req.serviceCategory === "nursing" ||
+                      req.specialty === "تمريض ومرافقة" ||
+                      req.service === "care";
+
+                    return (
+                      <div
+                        key={req.id}
+                        className="p-4.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4 relative text-right shadow-sm"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-right">
+                          <div className="space-y-2 text-right flex-1">
+                            <h4 className="text-sm font-black text-slate-800 flex items-center gap-2 justify-start">
+                              <span>🩺</span>
+                              <span>طلب الخدمة مع المختص:</span>
+                              <span className="text-[#0284C7]">{req.specialistName}</span>
+                            </h4>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-1 text-xs text-slate-600 font-bold">
+                              <div className="flex items-center gap-1.5 justify-start">
+                                <span>📋</span>
+                                <span className="text-slate-500">الخدمة المطلوبة:</span>
+                                <span className="text-slate-900 font-extrabold">
+                                  {req.serviceType}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 justify-start">
+                                <span>📍</span>
+                                <span className="text-slate-500">نوع الزيارة:</span>
+                                <span className="text-slate-900 font-extrabold">
+                                  {req.visitType ||
+                                    (req.isHomeVisit ? "زيارة منزلية 🏠" : "حضور بالعيادة 🏥")}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 justify-start">
+                                <span>📅</span>
+                                <span className="text-slate-500">التاريخ:</span>
+                                <span className="text-slate-900 font-extrabold">
+                                  {req.date || req.selectedDate}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 justify-start">
+                                <span>⏰</span>
+                                <span className="text-slate-500">الساعة:</span>
+                                <span className="text-slate-900 font-extrabold">
+                                  {req.time || req.selectedTime}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 col-span-1 sm:col-span-2 justify-start">
+                                <span>👤</span>
+                                <span className="text-slate-500">اسم المريض:</span>
+                                <span className="text-slate-900 font-extrabold">
+                                  {req.patientName}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="self-start sm:self-center pt-2 sm:pt-0 shrink-0">
+                            {isPending && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 text-[11px] font-black border border-amber-200 shadow-sm">
+                                {isNursingTrack
+                                  ? "⏳ بانتظار قبول مقدم الرعاية"
+                                  : "⏳ قيد الانتظار لموافقة المختص"}
+                              </span>
+                            )}
+                            {isAccepted && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 text-[11px] font-black border border-emerald-200 shadow-sm animate-pulse">
+                                🟢 تم قبول وحجز الموعد
+                              </span>
+                            )}
+                            {isExecuting && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-800 text-[11px] font-black border border-blue-200 shadow-sm animate-pulse">
+                                🩺 جاري تنفيذ الخدمة حالياً
+                              </span>
+                            )}
+                            {isCompleted && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-800 text-[11px] font-black border border-indigo-200 shadow-sm">
+                                ✨ تم اكتمال الطلب بنجاح
+                              </span>
+                            )}
+                            {isRejected && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 text-red-800 text-[11px] font-black border border-red-200 shadow-sm">
+                                ❌ تم رفض طلب الموعد
+                              </span>
+                            )}
+                            {isCanceled && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-black border border-slate-200 shadow-sm">
+                                ❌ تم إلغاء الموعد
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Visual Progress Steps for Accepted Requests */}
+                        {isAccepted && (
+                          <div className="space-y-3.5 bg-emerald-50/50 p-4 rounded-xl border border-emerald-100 text-right">
+                            <p className="text-xs text-emerald-800 font-extrabold flex items-center gap-1">
+                              🚀 تم قبول طلبك وجدولة موعدك بنجاح! مقدم الخدمة في الطريق إليك في
+                              الموعد المحدد.
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Visual progress for Executing Requests */}
+                        {isExecuting && (
+                          <div className="space-y-3.5 bg-blue-50/50 p-4 rounded-xl border border-blue-100 text-right">
+                            <p className="text-xs text-blue-800 font-extrabold flex items-center gap-1">
+                              🩺 المختص ينفذ الخدمة لك حالياً. نتمنى لك الشفاء العاجل!
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Visual progress for Completed Requests */}
+                        {isCompleted && (
+                          <div className="space-y-3.5 bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 text-right">
+                            <p className="text-xs text-indigo-800 font-extrabold flex items-center gap-1">
+                              ✨ تم اكتمال تقديم الخدمة بنجاح. شكراً لثقتكم بنا!
+                            </p>
+                          </div>
+                        )}
+
+                        {isCanceled && (
+                          <div className="space-y-3.5 bg-slate-50 p-4 rounded-xl border border-slate-200 text-right">
+                            <p className="text-xs text-slate-600 font-extrabold flex items-center gap-1">
+                              ⚠️ تم إلغاء هذا الموعد بنجاح وعاد الوقت متاحاً للحجز مجدداً.
+                            </p>
+                          </div>
+                        )}
+
+                        {(isPending || isAccepted) && (
+                          <div className="pt-3 border-t border-slate-100 flex justify-end">
+                            <button
+                              onClick={() => handleCancelBooking(req.id)}
+                              className="px-4 py-2 text-xs font-black text-red-650 bg-red-50/50 hover:bg-red-100/70 rounded-xl transition border border-red-150 cursor-pointer flex items-center gap-1.5 shadow-sm"
+                            >
+                              <span>إلغاء هذا الموعد ❌</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Polite notification & replacements view for Rejected Requests */}
+                        {isRejected && (
+                          <div className="space-y-3 bg-red-50/50 p-4 rounded-xl border border-red-100 text-right font-sans">
+                            <div className="space-y-1.5">
+                              <p className="text-xs text-red-800 font-black leading-relaxed flex items-center gap-1">
+                                <span>⚠️</span>
+                                <span>تم اعتذار المختص عن قبول الطلب:</span>
+                                <span className="underline text-red-900">{req.specialistName}</span>
+                              </p>
+                              <div className="text-xs text-slate-700 space-y-1.5 bg-white/75 p-3 rounded-xl border border-red-100/40 font-semibold">
+                                <div>
+                                  <strong>حالة الطلب:</strong> معتذر عنه.
+                                </div>
+                                <div>
+                                  <strong>سبب الاعتذار:</strong>{" "}
+                                  {req.rejectionReason || "الموعد غير متاح"}
+                                </div>
+                                <div>
+                                  <strong>تاريخ الرد:</strong> {req.rejectionDate || "—"}
+                                </div>
+                                <div>
+                                  <strong>اسم المختص:</strong> {req.specialistName}
+                                </div>
+                              </div>
+                              <div className="bg-red-100/40 rounded-xl p-3 text-xs text-red-850 font-bold leading-relaxed border border-red-200/40">
+                                💡 <strong>رسالة مساعدة:</strong>{" "}
+                                {req.rejectionMessage || "يمكنك اختيار موعد آخر."}
+                              </div>
+                            </div>
+
+                            <p className="text-[11px] text-slate-550 font-black mt-3 border-t border-slate-100 pt-2">
+                              يرجى اختيار مختص آخر من القائمة المقترحة أدناه:
+                            </p>
+
+                            <div className="grid gap-3 sm:grid-cols-2 pt-1 text-right">
+                              {/* Filter replacement options */}
+                              {(() => {
+                                const reqCategory = getInferredCategory(req);
+                                const targetService =
+                                  reqCategory === "nursing"
+                                    ? "care"
+                                    : reqCategory === "psychology"
+                                      ? "psych"
+                                      : "speech";
+                                const candidates = LOCAL_SPECIALISTS.filter(
+                                  (s) =>
+                                    s.name !== req.specialistName && s.service === targetService,
+                                );
+                                const sorted = [...candidates].sort((a, b) => b.rating - a.rating);
+                                return sorted.slice(0, 2);
+                              })().map((alt) => (
+                                <div
+                                  key={alt.id}
+                                  className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm flex flex-col justify-between items-start text-right w-full"
+                                >
+                                  <div className="text-right w-full">
+                                    <h5 className="text-xs font-black text-slate-855">
+                                      {alt.name}
+                                    </h5>
+                                    <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                                      {alt.specialty} • ⭐ {alt.rating}
+                                    </p>
+                                  </div>
+                                  <button
+                                    onClick={() => handleRebook(alt.id)}
+                                    className="mt-2 text-[10px] font-black text-white bg-[#0284C7] hover:bg-[#0274b0] py-1.5 px-3 rounded-md transition text-center cursor-pointer w-full leading-none"
+                                  >
+                                    طلب حجز بديل 🔄
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Security notice regarding privacy and permission credentials */}
+                        <div className="text-[9px] text-slate-400 font-bold border-t border-slate-100 pt-2 flex justify-between font-sans">
+                          <span>🔐 نظام صلاحيات نشط لحماية بيانات المستخدمين</span>
+                          <span>معرّف الخدمة: {req.id}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : !showNursingServices ? (
+                <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400 gap-2">
+                  <Inbox className="h-10 w-10 text-slate-300" />
+                  <p className="text-xs font-bold">لا توجد طلبات في هذا القسم حالياً</p>
+                </div>
+              ) : null}
+
+              {/* Clear Log button */}
+              <div className="flex justify-start text-[11px] pt-1">
+                <button
+                  onClick={() => {
+                    localStorage.removeItem("takafol_requests");
+                    localStorage.removeItem("allBookings");
+                    localStorage.removeItem("pendingBookings");
+                    localStorage.removeItem("activeNursingRequest");
+                    localStorage.removeItem("patientNotifications");
+                    setRequests([]);
+                    setActiveCareBooking(null);
+                    setShowNursingServices(false);
+                  }}
+                  className="text-slate-400 hover:text-slate-600 underline font-semibold cursor-pointer font-sans"
+                >
+                  مسح السجل المؤقت للمحاكاة
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     );
   };
@@ -1694,24 +1729,17 @@ function PatientPage() {
 
                     <div className="space-y-4 pt-2">
                       {!exerciseFinishedNursing ? (
-                        <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-sm flex items-center justify-center">
-                          {isVideoPlayingNursing ? (
-                            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                              <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                              <p className="text-base md:text-lg font-black animate-pulse text-emerald-400">
-                                جاري تشغيل دليل النشاط الصحي المخصص... 🩺📹
-                              </p>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setIsVideoPlayingNursing(true)}
-                              className="w-16 h-16 rounded-full bg-slate-900 border border-white/25 text-white flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                              title="شغل فيديو التثقيف التمريضي"
-                            >
-                              <Play className="h-8 w-8 fill-current text-white" />
-                            </button>
-                          )}
-                        </div>
+                        <ExerciseVideoPlayer
+                          exerciseId={sentExercise?.id || "nursing_1"}
+                          exerciseName={sentExercise?.name || "دليل النشاط الصحي والتأهيلي"}
+                          category="nursing"
+                          videoUrl="/videos/exercise-nursing.mp4"
+                          title={sentExercise?.name || "دليل النشاط الصحي والتأهيلي"}
+                          isFinished={exerciseFinishedNursing}
+                          onFinish={() => {
+                            setExerciseFinishedNursing(true);
+                          }}
+                        />
                       ) : null}
 
                       {exerciseFinishedNursing && (
@@ -2153,26 +2181,18 @@ function PatientPage() {
                         </div>
 
                         <div className="space-y-4">
-                          {/* Dummy Video Player which disappears completely on finish */}
                           {!exerciseFinishedChild ? (
-                            <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-md flex items-center justify-center">
-                              {isVideoPlayingChild ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                                  <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                                  <p className="text-lg font-black animate-pulse text-yellow-300 font-sans">
-                                    جاري تشغيل تمرين النطق...
-                                  </p>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setIsVideoPlayingChild(true)}
-                                  className="w-16 h-16 rounded-full bg-white text-slate-800 flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                                  title="تفعيل مشغل تمرين النطق"
-                                >
-                                  <Play className="h-6 w-6 ml-0.5" />
-                                </button>
-                              )}
-                            </div>
+                            <ExerciseVideoPlayer
+                              exerciseId={sentExercise?.id || "speech_child_1"}
+                              exerciseName={sentExercise?.name || "تمرين نطق مخارج الحروف للأطفال"}
+                              category="speech"
+                              videoUrl="/videos/exercise-speech.mp4"
+                              title={sentExercise?.name || "تمرين النطق اليومي"}
+                              isFinished={exerciseFinishedChild}
+                              onFinish={() => {
+                                setExerciseFinishedChild(true);
+                              }}
+                            />
                           ) : (
                             <div className="bg-emerald-50 rounded-2xl p-4 border border-emerald-100 space-y-3 font-sans">
                               <p className="text-xs text-emerald-800 font-extrabold text-center">
@@ -2523,24 +2543,17 @@ function PatientPage() {
 
                         <div className="space-y-4">
                           {!exerciseFinishedPsychChild ? (
-                            <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-md flex items-center justify-center">
-                              {isVideoPlayingPsychChild ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                                  <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                                  <p className="text-lg font-black animate-pulse text-yellow-300 font-sans">
-                                    جاري تشغيل تمرين الهدوء والاسترخاء...
-                                  </p>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setIsVideoPlayingPsychChild(true)}
-                                  className="w-16 h-16 rounded-full bg-white text-slate-800 flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                                  title="تفعيل مشغل تمرين الهدوء والاسترخاء"
-                                >
-                                  <Play className="h-6 w-6 ml-0.5" />
-                                </button>
-                              )}
-                            </div>
+                            <ExerciseVideoPlayer
+                              exerciseId={sentExercise?.id || "psych_child_1"}
+                              exerciseName={sentExercise?.name || "تمرين الهدوء والاسترخاء للأطفال"}
+                              category="psychology"
+                              videoUrl="/videos/exercise-psychology.mp4"
+                              title={sentExercise?.name || "تمرين الهدوء والاسترخاء"}
+                              isFinished={exerciseFinishedPsychChild}
+                              onFinish={() => {
+                                setExerciseFinishedPsychChild(true);
+                              }}
+                            />
                           ) : (
                             <div className="bg-emerald-50 rounded-2xl p-4 border border-emerald-100 space-y-3 font-sans">
                               <p className="text-xs text-emerald-800 font-extrabold text-center">
@@ -2615,24 +2628,17 @@ function PatientPage() {
 
                         <div className="space-y-4">
                           {!exerciseFinishedPsychChild ? (
-                            <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-md flex items-center justify-center">
-                              {isVideoPlayingPsychChild ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                                  <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                                  <p className="text-lg font-black animate-pulse text-yellow-300 font-sans">
-                                    جاري تشغيل تمرين الهدوء والاسترخاء...
-                                  </p>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setIsVideoPlayingPsychChild(true)}
-                                  className="w-16 h-16 rounded-full bg-white text-slate-800 flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                                  title="تفعيل مشغل تمرين الهدوء والاسترخاء"
-                                >
-                                  <Play className="h-6 w-6 ml-0.5" />
-                                </button>
-                              )}
-                            </div>
+                            <ExerciseVideoPlayer
+                              exerciseId="psych_child_default"
+                              exerciseName="مغامرة الدب الهادئ والتحكم بالمشاعر"
+                              category="psychology"
+                              videoUrl="/videos/exercise-psychology.mp4"
+                              title="مغامرة الدب الهادئ والتحكم بالمشاعر"
+                              isFinished={exerciseFinishedPsychChild}
+                              onFinish={() => {
+                                setExerciseFinishedPsychChild(true);
+                              }}
+                            />
                           ) : (
                             <div className="bg-emerald-50 rounded-2xl p-4 border border-emerald-100 space-y-3 font-sans">
                               <p className="text-xs text-emerald-800 font-extrabold text-center">
@@ -2986,24 +2992,19 @@ function PatientPage() {
                         <div className="space-y-4">
                           {/* Video Player */}
                           {!exerciseFinishedAdult ? (
-                            <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-sm flex items-center justify-center">
-                              {isVideoPlayingAdult ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                                  <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                                  <p className="text-lg font-black animate-pulse text-[#38BDF8]">
-                                    جاري تشغيل تمرين النطق...
-                                  </p>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setIsVideoPlayingAdult(true)}
-                                  className="w-16 h-16 rounded-full bg-slate-900 border border-white/25 text-white flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                                  title="شغل تمرين النطق"
-                                >
-                                  <Play className="h-8 w-8 fill-current text-white" />
-                                </button>
-                              )}
-                            </div>
+                            <ExerciseVideoPlayer
+                              exerciseId={sentExercise?.id || "speech_adult_1"}
+                              exerciseName={
+                                sentExercise?.name || "تمرين النطق ومخارج الحروف للبالغين"
+                              }
+                              category="speech"
+                              videoUrl="/videos/exercise-speech.mp4"
+                              title={sentExercise?.name || "تمرين النطق ومخارج الحروف"}
+                              isFinished={exerciseFinishedAdult}
+                              onFinish={() => {
+                                setExerciseFinishedAdult(true);
+                              }}
+                            />
                           ) : null}
 
                           {/* Highly Polished Interactive 5-Star Survey Widget */}
@@ -3402,24 +3403,19 @@ function PatientPage() {
 
                         <div className="space-y-4 pt-2">
                           {!exerciseFinishedPsychAdult ? (
-                            <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-sm flex items-center justify-center">
-                              {isVideoPlayingPsychAdult ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                                  <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                                  <p className="text-base md:text-lg font-black animate-pulse text-teal-400">
-                                    جاري تشغيل الفيديو المخصص... 🧠🧘
-                                  </p>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setIsVideoPlayingPsychAdult(true)}
-                                  className="w-16 h-16 rounded-full bg-slate-900 border border-white/25 text-white flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                                  title="شغل فيديو تمرين الاسترخاء"
-                                >
-                                  <Play className="h-8 w-8 fill-current text-white" />
-                                </button>
-                              )}
-                            </div>
+                            <ExerciseVideoPlayer
+                              exerciseId={sentExercise?.id || "psych_adult_1"}
+                              exerciseName={
+                                sentExercise?.name || "تمرين الاسترخاء والتنفس للبالغين"
+                              }
+                              category="psychology"
+                              videoUrl="/videos/exercise-psychology.mp4"
+                              title={sentExercise?.name || "تمرين الاسترخاء والتنفس"}
+                              isFinished={exerciseFinishedPsychAdult}
+                              onFinish={() => {
+                                setExerciseFinishedPsychAdult(true);
+                              }}
+                            />
                           ) : null}
 
                           {exerciseFinishedPsychAdult && (
@@ -3502,24 +3498,17 @@ function PatientPage() {
                         <div className="space-y-4 pt-2">
                           {/* Video Player block */}
                           {!exerciseFinishedPsychAdult ? (
-                            <div className="relative w-full aspect-video rounded-2xl bg-black border border-white/20 overflow-hidden shadow-sm flex items-center justify-center">
-                              {isVideoPlayingPsychAdult ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-4 text-center text-white">
-                                  <span className="block h-8 w-8 rounded-full border-4 border-white border-t-transparent animate-spin mb-3" />
-                                  <p className="text-base md:text-lg font-black animate-pulse text-teal-400">
-                                    جاري تشغيل فيديو التأمل والتحكم بالضغوط السلوكية... 🧠🧘
-                                  </p>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => setIsVideoPlayingPsychAdult(true)}
-                                  className="w-16 h-16 rounded-full bg-slate-900 border border-white/25 text-white flex items-center justify-center shadow-lg transition-transform hover:scale-110 cursor-pointer"
-                                  title="شغل فيديو تمرين الاسترخاء"
-                                >
-                                  <Play className="h-8 w-8 fill-current text-white" />
-                                </button>
-                              )}
-                            </div>
+                            <ExerciseVideoPlayer
+                              exerciseId="psych_adult_default"
+                              exerciseName="تمرين فيديو توجيهي لتقنيات التنفس العميق"
+                              category="psychology"
+                              videoUrl="/videos/exercise-psychology.mp4"
+                              title="تمرين التنفس العميق والتحكم بالضغوط"
+                              isFinished={exerciseFinishedPsychAdult}
+                              onFinish={() => {
+                                setExerciseFinishedPsychAdult(true);
+                              }}
+                            />
                           ) : null}
 
                           {/* Rating stars */}

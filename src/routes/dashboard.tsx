@@ -96,6 +96,33 @@ const specialists: Record<string, { title: string; field: string }> = {
   "أ. ملاك شريفي": { title: "مقدمة رعاية صحية", field: "تمريض ومرافقة" },
 };
 
+const DEFAULT_MEDICAL_INTERVENTIONS = [
+  {
+    id: "int-1",
+    patientName: "فاطمة الزهراء",
+    interventionType: "قياس المؤشرات الحيوية وفحص السكري",
+    medication: "أنسولين سريع المفعول 10 وحدات",
+    notes: "المؤشرات الحيوية مستقرة وضغط الدم 12/8.",
+    date: "2026-09-28 - 10:30 ص",
+  },
+  {
+    id: "int-2",
+    patientName: "الحاج بلقاسم",
+    interventionType: "تغيير ضمادات وتعقيم الجرح",
+    medication: "مرهم مطهر بيتادين وشاش معقم",
+    notes: "التئام الجرح بصورة جيدة بدون علامات التهاب.",
+    date: "2026-09-27 - 04:15 م",
+  },
+  {
+    id: "int-3",
+    patientName: "سليم بوحفص",
+    interventionType: "حقن وريدي ومرافقة علاجية",
+    medication: "مضاد حيوي سفترياكسون 1 غرام",
+    notes: "تم إعطاء الجرعة ببطء مع مراقبة استجابة المريض.",
+    date: "2026-09-26 - 11:00 ص",
+  },
+];
+
 function DashboardPage() {
   const { specialistId, menu, specialist, specialty } = Route.useSearch();
   const urlSpecialty = (specialty || "").trim().toLowerCase();
@@ -105,17 +132,6 @@ function DashboardPage() {
   const [activeMenu, setActiveMenu] = useState(() => {
     if (menu) return menu;
     if (isUrlNursing) return "appointments";
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem("currentUser");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed?.specialty === "تمريض ومرافقة") return "appointments";
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    }
     return "dashboard";
   });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -131,85 +147,22 @@ function DashboardPage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [exerciseSearchQuery, setExerciseSearchQuery] = useState("");
 
-  // Custom Exercises (saved to localStorage under customExercises)
-  const [customExercises, setCustomExercises] = useState<any[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const stored = localStorage.getItem("customExercises");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return [];
-  });
+  // Custom Exercises
+  const [customExercises, setCustomExercises] = useState<any[]>([]);
   const [isAddExerciseModalOpen, setIsAddExerciseModalOpen] = useState(false);
   const [exerciseName, setExerciseName] = useState("");
   const [exerciseDescription, setExerciseDescription] = useState("");
   const [exerciseCategory, setExerciseCategory] = useState("نطق");
   const [exerciseFormError, setExerciseFormError] = useState("");
 
-  // Deleted Exercises (IDs saved to localStorage under deletedExercises)
-  const [deletedExerciseIds, setDeletedExerciseIds] = useState<(string | number)[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const stored = localStorage.getItem("deletedExercises");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return [];
-  });
+  // Deleted Exercises
+  const [deletedExerciseIds, setDeletedExerciseIds] = useState<(string | number)[]>([]);
   const [exerciseToDelete, setExerciseToDelete] = useState<any | null>(null);
 
   // Medical Interventions for Nursing / Care Specialists
-  const [medicalInterventions, setMedicalInterventions] = useState<any[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const stored = localStorage.getItem("medicalInterventions");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return [
-      {
-        id: "int-1",
-        patientName: "فاطمة الزهراء",
-        interventionType: "قياس المؤشرات الحيوية وفحص السكري",
-        medication: "أنسولين سريع المفعول 10 وحدات",
-        notes: "المؤشرات الحيوية مستقرة وضغط الدم 12/8.",
-        date: "2026-09-28 - 10:30 ص",
-      },
-      {
-        id: "int-2",
-        patientName: "الحاج بلقاسم",
-        interventionType: "تغيير ضمادات وتعقيم الجرح",
-        medication: "مرهم مطهر بيتادين وشاش معقم",
-        notes: "التئام الجرح بصورة جيدة بدون علامات التهاب.",
-        date: "2026-09-27 - 04:15 م",
-      },
-      {
-        id: "int-3",
-        patientName: "سليم بوحفص",
-        interventionType: "حقن وريدي ومرافقة علاجية",
-        medication: "مضاد حيوي سفترياكسون 1 غرام",
-        notes: "تم إعطاء الجرعة ببطء مع مراقبة استجابة المريض.",
-        date: "2026-09-26 - 11:00 ص",
-      },
-    ];
-  });
+  const [medicalInterventions, setMedicalInterventions] = useState<any[]>(
+    DEFAULT_MEDICAL_INTERVENTIONS,
+  );
   const [isNewInterventionModalOpen, setIsNewInterventionModalOpen] = useState(false);
   const [interventionPatientName, setInterventionPatientName] = useState("");
   const [interventionType, setInterventionType] = useState("");
@@ -232,10 +185,6 @@ function DashboardPage() {
     if (specialistId) {
       const found = LOCAL_SPECIALISTS.find((s) => s.id === Number(specialistId));
       if (found) return found.name;
-    }
-    if (typeof window !== "undefined") {
-      const storedName = localStorage.getItem("currentSpecialistName");
-      if (storedName && storedName !== "اختر المختص...") return storedName;
     }
     if (isUrlNursing) {
       return "أحمد جلابي";
@@ -271,21 +220,9 @@ function DashboardPage() {
     return `منذ ${days} أيام`;
   };
 
-  const loggedInSpecialistId = (() => {
-    if (typeof window === "undefined") return null;
-    const storedId = localStorage.getItem("currentSpecialistId");
-    if (storedId) return Number(storedId);
-    const value = localStorage.getItem("currentSpecialist");
-    if (!value) return null;
-    try {
-      const parsed = JSON.parse(value);
-      if (parsed && typeof parsed === "object" && parsed.id) return parsed.id;
-    } catch (e) {
-      // ignore
-    }
-    const found = LOCAL_SPECIALISTS.find((s) => s.name === value);
-    return found ? found.id : null;
-  })();
+  const [currentUserObj, setCurrentUserObj] = useState<any>(null);
+  const [currentUserEmail, setCurrentUserEmail] = useState<string>("");
+  const [clientSpecialistId, setClientSpecialistId] = useState<number | null>(null);
 
   const loadAllData = () => {
     const allBookingsRaw = localStorage.getItem("allBookings");
@@ -353,8 +290,52 @@ function DashboardPage() {
     setIsClient(true);
     loadAllData();
     const interval = setInterval(loadAllData, 2000);
+
+    // Sync client-only localStorage data safely after hydration
+    try {
+      const storedInterventions = localStorage.getItem("medicalInterventions");
+      if (storedInterventions) {
+        const parsed = JSON.parse(storedInterventions);
+        if (Array.isArray(parsed)) setMedicalInterventions(parsed);
+      }
+      const storedExercises = localStorage.getItem("customExercises");
+      if (storedExercises) {
+        const parsed = JSON.parse(storedExercises);
+        if (Array.isArray(parsed)) setCustomExercises(parsed);
+      }
+      const storedDeleted = localStorage.getItem("deletedExercises");
+      if (storedDeleted) {
+        const parsed = JSON.parse(storedDeleted);
+        if (Array.isArray(parsed)) setDeletedExerciseIds(parsed);
+      }
+      const storedUser = localStorage.getItem("currentUser");
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        setCurrentUserObj(parsed);
+        if (parsed?.email) setCurrentUserEmail(parsed.email.trim());
+        if (!menu && !isUrlNursing && parsed?.specialty === "تمريض ومرافقة") {
+          setActiveMenu("appointments");
+        }
+      }
+      const spec = localStorage.getItem("currentSpecialist");
+      if (spec) {
+        try {
+          const parsed = JSON.parse(spec);
+          if (parsed?.email) setCurrentUserEmail(parsed.email.trim());
+          if (parsed?.id) setClientSpecialistId(Number(parsed.id));
+        } catch {
+          const found = LOCAL_SPECIALISTS.find((s) => s.name === spec);
+          if (found) setClientSpecialistId(found.id);
+        }
+      }
+      const storedId = localStorage.getItem("currentSpecialistId");
+      if (storedId) setClientSpecialistId(Number(storedId));
+    } catch (e) {
+      console.error(e);
+    }
+
     return () => clearInterval(interval);
-  }, []);
+  }, [menu, isUrlNursing]);
 
   useEffect(() => {
     if (specialist) {
@@ -369,67 +350,46 @@ function DashboardPage() {
       if (found) {
         setSelectedSpecialist(found.name);
       }
+    } else {
+      const storedName = localStorage.getItem("currentSpecialistName");
+      if (storedName && storedName !== "اختر المختص...") {
+        setSelectedSpecialist(storedName);
+      } else {
+        const storedUser = localStorage.getItem("currentUser");
+        if (storedUser) {
+          try {
+            const parsed = JSON.parse(storedUser);
+            const fullName = `${parsed.firstName || ""} ${parsed.lastName || ""}`.trim();
+            const nameToUse = fullName || parsed.name || parsed.specialistName;
+            if (nameToUse) {
+              setSelectedSpecialist(nameToUse);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
     }
   }, [specialist, specialistId]);
-
-  const currentUserObj = (() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const stored = localStorage.getItem("currentUser");
-      if (stored) {
-        return JSON.parse(stored);
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  })();
 
   const currentUserSpecialty =
     currentUserObj && typeof currentUserObj.specialty === "string"
       ? currentUserObj.specialty.trim()
       : "";
 
-  const currentUserEmail =
-    currentUserObj && typeof currentUserObj.email === "string"
-      ? currentUserObj.email.trim()
-      : (() => {
-          if (typeof window === "undefined") return "";
-          try {
-            const spec = localStorage.getItem("currentSpecialist");
-            if (spec) {
-              const parsed = JSON.parse(spec);
-              if (parsed?.email) return parsed.email.trim();
-            }
-          } catch (e) {
-            console.error(e);
-          }
-          return "";
-        })();
-
   const selectedSpecObj = LOCAL_SPECIALISTS.find((s) => s.name === selectedSpecialist);
   const effectiveSpecialty = isUrlNursing
     ? "تمريض ومرافقة"
-    : currentUserSpecialty || selectedSpecObj?.specialty || "أرطوفونيا";
+    : selectedSpecObj?.specialty || currentUserSpecialty || "أرطوفونيا";
   const isNursing =
     isUrlNursing ||
     effectiveSpecialty === "تمريض ومرافقة" ||
-    (!currentUserSpecialty &&
-      (selectedSpecObj?.service === "care" || selectedSpecObj?.specialty === "تمريض ومرافقة"));
+    (selectedSpecObj
+      ? selectedSpecObj.service === "care" || selectedSpecObj.specialty === "تمريض ومرافقة"
+      : currentUserSpecialty === "تمريض ومرافقة");
   const urlSpecialist = LOCAL_SPECIALISTS.find((s) => s.name === specialist);
   const activeSpecialistId =
-    urlSpecialist?.id ||
-    Number(specialistId) ||
-    (() => {
-      if (typeof window === "undefined") return null;
-      try {
-        const storedId = localStorage.getItem("currentSpecialistId");
-        if (storedId) return Number(storedId);
-      } catch (e) {
-        console.error(e);
-      }
-      return loggedInSpecialistId;
-    })();
+    urlSpecialist?.id || Number(specialistId) || clientSpecialistId || null;
 
   useEffect(() => {
     if (selectedSpecObj) {
@@ -439,33 +399,6 @@ function DashboardPage() {
       setSpecialistServices([]);
     }
   }, [selectedSpecObj]);
-
-  // Conditional return placed AFTER all hooks to adhere to React Hook Guidelines
-  if (isClient && localStorage.getItem("specialistLoggedIn") !== "true") {
-    return (
-      <div
-        className="min-h-screen bg-[#F3F4F6] flex items-center justify-center p-4 animate-fade-in"
-        dir="rtl"
-      >
-        <div className="bg-white rounded-3xl p-8 md:p-12 text-center shadow-lg border border-slate-105/50 max-w-md w-full space-y-6">
-          <div className="h-16 w-16 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center mx-auto">
-            <UserCircle className="h-10 w-10" />
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-xl font-black text-slate-900 leading-tight">
-              ليس لديك صلاحية الوصول. الرجاء الدخول كمختص من صفحة تسجيل الدخول.
-            </h2>
-          </div>
-          <button
-            onClick={() => navigate({ to: "/login" })}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#0284C7] hover:bg-[#0274b0] text-sm font-bold text-white transition-all py-3 shadow cursor-pointer border border-transparent"
-          >
-            تسجيل الدخول
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   const dynamicSpecialistName = selectedSpecialist;
 
@@ -1574,7 +1507,6 @@ function DashboardPage() {
       ]
     : [
         { id: "dashboard", label: "لوحة التحكم", icon: LayoutDashboard },
-        { id: "schedule", label: "جدول التوفر", icon: Clock },
         { id: "appointments", label: "المواعيد", icon: Calendar },
         { id: "patients", label: "المرضى", icon: Users },
         {
@@ -1584,7 +1516,6 @@ function DashboardPage() {
         },
         { id: "reports", label: "التقارير", icon: FileText },
         { id: "profile", label: "الملف الشخصي", icon: UserCircle },
-        { id: "settings", label: "الإعدادات", icon: Settings },
       ];
 
   return (
@@ -1815,7 +1746,7 @@ function DashboardPage() {
                     isActive
                       ? "bg-[#1E40AF] text-[#FFFFFF] shadow-sm"
                       : "text-slate-300 hover:bg-[#3B82F6]/20 hover:text-white"
-                  } ${item.id === "settings" ? "hidden" : ""}`}
+                  }`}
                 >
                   <IconComp
                     className={`h-5 w-5 shrink-0 ${isActive ? "text-white" : "text-slate-400"}`}
@@ -3402,6 +3333,28 @@ function DashboardPage() {
   );
 }
 
+const DEFAULT_SCHEDULE_DAYS = [
+  "اليوم - 27 جوان",
+  "غداً - 28 جوان",
+  "الإثنين - 29 جوان",
+  "الثلاثاء - 30 جوان",
+  "الأربعاء - 01 جويلية",
+  "الخميس - 02 جويلية",
+  "الجمعة - 03 جويلية",
+];
+
+const DEFAULT_SCHEDULE_TIMES = [
+  "10:00 صباحاً",
+  "10:30 صباحاً",
+  "11:00 صباحاً",
+  "11:30 صباحاً",
+  "02:00 بعد الظهر",
+  "02:30 بعد الظهر",
+  "03:00 بعد الظهر",
+  "03:30 بعد الظهر",
+  "04:00 بعد الظهر",
+];
+
 function ScheduleManagementPanel({
   specialistId,
   specialistName,
@@ -3413,43 +3366,21 @@ function ScheduleManagementPanel({
   const [availableTimes, setAvailableTimes] = useState<string[]>([]);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  const defaultDays = [
-    "اليوم - 27 جوان",
-    "غداً - 28 جوان",
-    "الإثنين - 29 جوان",
-    "الثلاثاء - 30 جوان",
-    "الأربعاء - 01 جويلية",
-    "الخميس - 02 جويلية",
-    "الجمعة - 03 جويلية",
-  ];
-
-  const defaultTimes = [
-    "10:00 صباحاً",
-    "10:30 صباحاً",
-    "11:00 صباحاً",
-    "11:30 صباحاً",
-    "02:00 بعد الظهر",
-    "02:30 بعد الظهر",
-    "03:00 بعد الظهر",
-    "03:30 بعد الظهر",
-    "04:00 بعد الظهر",
-  ];
-
   useEffect(() => {
     try {
       const stored = localStorage.getItem(`takafol_specialist_schedule_${specialistId}`);
       if (stored) {
         const parsed = JSON.parse(stored);
-        setAvailableDays(parsed.days || defaultDays);
-        setAvailableTimes(parsed.times || defaultTimes);
+        setAvailableDays(parsed.days || DEFAULT_SCHEDULE_DAYS);
+        setAvailableTimes(parsed.times || DEFAULT_SCHEDULE_TIMES);
       } else {
-        setAvailableDays(defaultDays);
-        setAvailableTimes(defaultTimes);
+        setAvailableDays(DEFAULT_SCHEDULE_DAYS);
+        setAvailableTimes(DEFAULT_SCHEDULE_TIMES);
       }
     } catch (e) {
       console.error(e);
-      setAvailableDays(defaultDays);
-      setAvailableTimes(defaultTimes);
+      setAvailableDays(DEFAULT_SCHEDULE_DAYS);
+      setAvailableTimes(DEFAULT_SCHEDULE_TIMES);
     }
     setSaveSuccess(false);
   }, [specialistId]);

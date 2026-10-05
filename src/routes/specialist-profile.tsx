@@ -17,7 +17,7 @@ import {
   Brain,
 } from "lucide-react";
 import { LOCAL_SPECIALISTS, getSpecialistServices, getSpecialistGender } from "./search";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 
 export const Route = createFileRoute("/specialist-profile")({
   validateSearch: (search: Record<string, unknown>) => {
@@ -101,27 +101,69 @@ const AVAILABILITY_PATTERNS = [
   },
 ] as const;
 
-const BOOKING_DAYS = [
-  { value: "اليوم - 27 جوان", label: "اليوم", sub: "27 جوان" },
-  { value: "غداً - 28 جوان", label: "غداً", sub: "28 جوان" },
-  { value: "الإثنين - 29 جوان", label: "الإثنين", sub: "29 جوان" },
-  { value: "الثلاثاء - 30 جوان", label: "الثلاثاء", sub: "30 جوان" },
-  { value: "الأربعاء - 01 جويلية", label: "الأربعاء", sub: "1 جويلية" },
-  { value: "الخميس - 02 جويلية", label: "الخميس", sub: "2 جويلية" },
-  { value: "الجمعة - 03 جويلية", label: "الجمعة", sub: "3 جويلية" },
+const WEEKDAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const MONTHS_AR = [
+  "يناير",
+  "فبراير",
+  "مارس",
+  "أبريل",
+  "مايو",
+  "يونيو",
+  "يوليو",
+  "أغسطس",
+  "سبتمبر",
+  "أكتوبر",
+  "نوفمبر",
+  "ديسمبر",
 ];
 
-const TIME_SLOTS = [
-  { time: "10:00 صباحاً", available: true },
-  { time: "10:30 صباحاً", available: true },
-  { time: "11:00 صباحاً", available: true },
-  { time: "11:30 صباحاً", available: false },
-  { time: "02:00 بعد الظهر", available: true },
-  { time: "02:30 بعد الظهر", available: true },
-  { time: "03:00 بعد الظهر", available: true },
-  { time: "03:30 بعد الظهر", available: false },
-  { time: "04:00 بعد الظهر", available: true },
-];
+export interface DynamicDayItem {
+  value: string;
+  label: string;
+  sub: string;
+  dayName: string;
+  dateFormatted: string;
+}
+
+export function generateNext7Days(): DynamicDayItem[] {
+  const days: DynamicDayItem[] = [];
+  const today = new Date();
+
+  for (let i = 0; i < 7; i++) {
+    const targetDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const dayName = WEEKDAYS[targetDate.getDay()];
+    const dayNum = targetDate.getDate();
+    const monthName = MONTHS_AR[targetDate.getMonth()];
+    const dateFormatted = `${dayNum} ${monthName}`;
+
+    if (i === 0) {
+      days.push({
+        value: `اليوم - ${dateFormatted}`,
+        label: "اليوم",
+        sub: dateFormatted,
+        dayName,
+        dateFormatted,
+      });
+    } else if (i === 1) {
+      days.push({
+        value: `غداً - ${dateFormatted}`,
+        label: "غداً",
+        sub: dateFormatted,
+        dayName,
+        dateFormatted,
+      });
+    } else {
+      days.push({
+        value: `${dayName} ${dateFormatted}`,
+        label: dayName,
+        sub: dateFormatted,
+        dayName,
+        dateFormatted,
+      });
+    }
+  }
+  return days;
+}
 
 function SpecialistProfilePage() {
   const { id, service, selectedService: querySelectedService } = Route.useSearch();
@@ -160,40 +202,48 @@ function SpecialistProfilePage() {
   );
   const [isHomeVisit, setIsHomeVisit] = useState(false);
 
-  // Dynamic schedule loading for this specialist
-  const specialistSchedule = (() => {
-    try {
-      const stored = localStorage.getItem(`takafol_specialist_schedule_${sp.id}`);
-      if (stored) {
-        return JSON.parse(stored);
+  const [dynamicDaysList, setDynamicDaysList] = useState<DynamicDayItem[]>(() =>
+    generateNext7Days(),
+  );
+
+  const refreshDynamicDays = useCallback(() => {
+    const nextDays = generateNext7Days();
+    setDynamicDaysList((prev) => {
+      if (prev.length === nextDays.length && prev[0]?.value === nextDays[0]?.value) {
+        return prev;
       }
-    } catch (e) {
-      console.error(e);
+      return nextDays;
+    });
+    return nextDays;
+  }, []);
+
+  // Automatically refresh days when device date changes, on window focus, or visibility change
+  useEffect(() => {
+    const onDateCheck = () => {
+      refreshDynamicDays();
+    };
+
+    window.addEventListener("focus", onDateCheck);
+    document.addEventListener("visibilitychange", onDateCheck);
+    const interval = setInterval(onDateCheck, 3000);
+
+    return () => {
+      window.removeEventListener("focus", onDateCheck);
+      document.removeEventListener("visibilitychange", onDateCheck);
+      clearInterval(interval);
+    };
+  }, [refreshDynamicDays]);
+
+  const dynamicHoursList = useMemo(() => {
+    const slots: string[] = [];
+    for (let hour = 8; hour <= 20; hour++) {
+      slots.push(`${hour}:00`);
+      if (hour < 20) {
+        slots.push(`${hour}:30`);
+      }
     }
-    return null;
-  })();
-
-  const bookingDaysList = specialistSchedule?.days || [
-    "اليوم - 27 جوان",
-    "غداً - 28 جوان",
-    "الإثنين - 29 جوان",
-    "الثلاثاء - 30 جوان",
-    "الأربعاء - 01 جويلية",
-    "الخميس - 02 جويلية",
-    "الجمعة - 03 جويلية",
-  ];
-
-  const bookingTimesList = specialistSchedule?.times || [
-    "10:00 صباحاً",
-    "10:30 صباحاً",
-    "11:00 صباحاً",
-    "11:30 صباحاً",
-    "02:00 بعد الظهر",
-    "02:30 بعد الظهر",
-    "03:00 بعد الظهر",
-    "03:30 بعد الظهر",
-    "04:00 بعد الظهر",
-  ];
+    return slots;
+  }, []);
 
   interface BookingItem {
     specialistId?: number | string;
@@ -205,26 +255,10 @@ function SpecialistProfilePage() {
     time?: string;
   }
 
-  interface DayItem {
-    value: string;
-    label: string;
-    sub: string;
-  }
-
-  const formattedDaysList = bookingDaysList.map((d: string | DayItem) => {
-    if (typeof d === "string") {
-      const parts = d.split(" - ");
-      return {
-        value: d,
-        label: parts[0] || d,
-        sub: parts[1] || "",
-      };
-    }
-    return d;
-  });
-
-  const [selectedDate, setSelectedDate] = useState(formattedDaysList[0]?.value || "");
+  const [selectedDate, setSelectedDate] = useState(dynamicDaysList[0]?.value || "");
   const [selectedTime, setSelectedTime] = useState("");
+  const [isCustomTimeSelected, setIsCustomTimeSelected] = useState(false);
+  const [customTimeText, setCustomTimeText] = useState("");
   const [patientName, setPatientName] = useState("أحمد علي");
   const [notes, setNotes] = useState("");
   const [selectedService, setSelectedService] = useState("");
@@ -290,22 +324,21 @@ function SpecialistProfilePage() {
   };
 
   const availableSlotsToShow = useMemo(() => {
-    return bookingTimesList.filter((timeStr: string) => {
+    return dynamicHoursList.filter((timeStr: string) => {
       return !isSlotBooked(selectedDate, timeStr);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookingTimesList, selectedDate, sp.id]);
+  }, [dynamicHoursList, selectedDate, sp.id]);
 
-  // Automatically pre-select the first available slot when the date changes
   useEffect(() => {
+    if (isCustomTimeSelected) return;
     if (availableSlotsToShow.length > 0) {
-      if (!selectedTime || !availableSlotsToShow.includes(selectedTime)) {
-        setSelectedTime(availableSlotsToShow[0]);
+      if (selectedTime && !availableSlotsToShow.includes(selectedTime)) {
+        setSelectedTime("");
       }
     } else {
       setSelectedTime("");
     }
-  }, [selectedDate, availableSlotsToShow, selectedTime]);
+  }, [availableSlotsToShow, selectedTime, isCustomTimeSelected]);
 
   const getLatestBooking = (): {
     specialistId?: number;
@@ -345,8 +378,11 @@ function SpecialistProfilePage() {
 
   const handleBookAppointment = () => {
     localStorage.setItem("currentSpecialistName", sp.name);
-    setSelectedDate(formattedDaysList[0]?.value || "");
+    const freshDays = refreshDynamicDays();
+    setSelectedDate(freshDays[0]?.value || "");
     setSelectedTime("");
+    setIsCustomTimeSelected(false);
+    setCustomTimeText("");
     setPatientName("أحمد علي");
     setNotes("");
     setIsHomeVisit(sp.service === "care");
@@ -362,6 +398,9 @@ function SpecialistProfilePage() {
   };
 
   const handleConfirmBooking = () => {
+    const finalTime = isCustomTimeSelected ? customTimeText.trim() : selectedTime;
+    if (!selectedDate || !finalTime) return;
+
     localStorage.setItem("currentSpecialistName", sp.name);
     const bookingId = Date.now();
     let finalService = selectedService;
@@ -394,9 +433,9 @@ function SpecialistProfilePage() {
       patientId: "patient-101",
       status: "pending",
       date: selectedDate,
-      time: selectedTime,
+      time: finalTime,
       selectedDate: selectedDate,
-      selectedTime: selectedTime,
+      selectedTime: finalTime,
       serviceType: finalService,
       requestedService: finalService,
       specialty: sp.specialty || "تمريض ومرافقة",
@@ -427,9 +466,9 @@ function SpecialistProfilePage() {
       specialty: sp.specialty || "تمريض ومرافقة",
       status: "pending",
       date: selectedDate,
-      time: selectedTime,
+      time: finalTime,
       selectedDate: selectedDate,
-      selectedTime: selectedTime,
+      selectedTime: finalTime,
       isHomeVisit: isHomeVisit,
       visitType: visitTypeStr,
       notes: notes.trim() || undefined,
@@ -457,7 +496,7 @@ function SpecialistProfilePage() {
         specialistName: sp.name,
         serviceType: finalService,
         date: selectedDate,
-        time: selectedTime,
+        time: finalTime,
         message:
           sp.service === "care"
             ? `طلب الخدمة بانتظار قبول مقدم الرعاية: ${sp.name}`
@@ -472,6 +511,8 @@ function SpecialistProfilePage() {
 
     setBookingStep("none");
     setIsModalOpen(false);
+    setIsCustomTimeSelected(false);
+    setCustomTimeText("");
     navigate({ to: "/booking-confirmation" });
   };
 
@@ -798,7 +839,7 @@ function SpecialistProfilePage() {
                     اختر اليوم المناسب
                   </label>
                   <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none" dir="rtl">
-                    {formattedDaysList.map((day) => {
+                    {dynamicDaysList.map((day) => {
                       const isSelected = selectedDate === day.value;
                       return (
                         <button
@@ -806,7 +847,9 @@ function SpecialistProfilePage() {
                           type="button"
                           onClick={() => {
                             setSelectedDate(day.value);
-                            setSelectedTime(""); // Reset selected time on day change
+                            setSelectedTime("");
+                            setIsCustomTimeSelected(false);
+                            setCustomTimeText("");
                           }}
                           className={`flex flex-col items-center justify-center min-w-[76px] py-2.5 px-2 rounded-xl transition-all cursor-pointer border-0 ${
                             isSelected
@@ -831,20 +874,24 @@ function SpecialistProfilePage() {
                   <label className="block text-sm font-bold text-slate-700">
                     اختر الساعة المتاحة
                   </label>
-                  <div className="grid grid-cols-3 gap-2" dir="rtl">
+                  <div className="grid grid-cols-4 gap-1.5" dir="rtl">
                     {availableSlotsToShow.length === 0 ? (
-                      <div className="col-span-3 text-center py-4 bg-amber-50 text-amber-850 rounded-2xl text-xs font-bold border border-amber-200 p-3">
+                      <div className="col-span-4 text-center py-4 bg-amber-50 text-amber-850 rounded-2xl text-xs font-bold border border-amber-200 p-3">
                         ⚠️ لا توجد ساعات متاحة للحجز في هذا اليوم. الرجاء اختيار يوم آخر.
                       </div>
                     ) : (
                       availableSlotsToShow.map((timeStr) => {
-                        const isSelected = selectedTime === timeStr;
+                        const isSelected = !isCustomTimeSelected && selectedTime === timeStr;
                         return (
                           <button
                             key={timeStr}
                             type="button"
-                            onClick={() => setSelectedTime(timeStr)}
-                            className={`py-2.5 px-2 rounded-xl text-xs font-bold transition-all text-center border cursor-pointer ${
+                            onClick={() => {
+                              setSelectedTime(timeStr);
+                              setIsCustomTimeSelected(false);
+                              setCustomTimeText("");
+                            }}
+                            className={`py-2 px-1 rounded-xl text-xs font-bold transition-all text-center border cursor-pointer ${
                               isSelected
                                 ? "bg-[#0284C7] text-white border-transparent shadow-sm font-black"
                                 : "bg-white text-slate-800 border-slate-200 hover:bg-slate-50"
@@ -854,6 +901,41 @@ function SpecialistProfilePage() {
                           </button>
                         );
                       })
+                    )}
+                  </div>
+
+                  {/* 3. خيار "وقت آخر" */}
+                  <div className="pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCustomTimeSelected(true);
+                        setSelectedTime("");
+                      }}
+                      className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold transition-all text-center border cursor-pointer flex items-center justify-center gap-1.5 ${
+                        isCustomTimeSelected
+                          ? "bg-[#0284C7] text-white border-transparent shadow-sm font-black"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      <span>⏰</span>
+                      <span>وقت آخر</span>
+                    </button>
+
+                    {isCustomTimeSelected && (
+                      <div className="mt-2 text-right animate-in fade-in slide-in-from-top-1 duration-150">
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          حدد الوقت المفضل لديك:
+                        </label>
+                        <input
+                          type="text"
+                          value={customTimeText}
+                          onChange={(e) => setCustomTimeText(e.target.value)}
+                          placeholder="مثلاً: 22:00 أو بعد منتصف الليل..."
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0284C7] focus:border-transparent transition"
+                          autoFocus
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -890,9 +972,11 @@ function SpecialistProfilePage() {
               <div className="flex flex-col gap-3 pt-3 border-t border-slate-100">
                 <button
                   onClick={handleConfirmBooking}
-                  disabled={!selectedDate || !selectedTime}
+                  disabled={
+                    !selectedDate || !(isCustomTimeSelected ? customTimeText.trim() : selectedTime)
+                  }
                   className={`w-full py-3 rounded-xl font-bold text-sm transition-all text-center border-none flex items-center justify-center gap-2 ${
-                    !selectedDate || !selectedTime
+                    !selectedDate || !(isCustomTimeSelected ? customTimeText.trim() : selectedTime)
                       ? "bg-slate-200 text-slate-400 cursor-not-allowed"
                       : "bg-[#0284C7] hover:bg-[#0274b0] text-white shadow-md cursor-pointer"
                   }`}
@@ -903,6 +987,8 @@ function SpecialistProfilePage() {
                   onClick={() => {
                     setIsModalOpen(false);
                     setBookingStep("none");
+                    setIsCustomTimeSelected(false);
+                    setCustomTimeText("");
                   }}
                   className="w-full bg-slate-100 hover:bg-slate-200 text-slate-600 py-3 rounded-xl font-bold text-sm transition-all cursor-pointer border-none text-center"
                 >

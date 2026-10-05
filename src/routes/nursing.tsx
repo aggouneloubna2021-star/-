@@ -97,80 +97,66 @@ interface Caregiver {
 }
 
 export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
-  const getInitialState = (key: string, defaultValue: any) => {
-    if (typeof window === "undefined") return defaultValue;
-    try {
-      const stored = localStorage.getItem("activeNursingRequest");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed[key] !== undefined) return parsed[key];
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return defaultValue;
-  };
-
-  const [selectedService, setSelectedService] = useState<string | null>(() =>
-    getInitialState("selectedService", null),
-  );
-  const [locationType, setLocationType] = useState<"home" | "out" | null>(() =>
-    getInitialState("locationType", null),
-  );
-  const [submitted, setSubmitted] = useState<boolean>(() => getInitialState("submitted", false));
+  const [selectedService, setSelectedService] = useState<string | null>(null);
+  const [locationType, setLocationType] = useState<"home" | "out" | null>(null);
+  const [submitted, setSubmitted] = useState<boolean>(false);
 
   // Patient and request form states
-  const [patientName, setPatientName] = useState<string>(() => {
-    const fromStorage = getInitialState("patientName", "");
-    if (fromStorage) return fromStorage;
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem("patientProfile");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed.name) return parsed.name;
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    return "أحمد علي";
-  });
-  const [patientAge, setPatientAge] = useState<string>(() => getInitialState("patientAge", ""));
-  const [requestReason, setRequestReason] = useState<string>(() =>
-    getInitialState("requestReason", ""),
-  );
-  const [allergies, setAllergies] = useState<string>(() => getInitialState("allergies", ""));
-  const [notes, setNotes] = useState<string>(() => getInitialState("notes", ""));
-  const [formSubmitted, setFormSubmitted] = useState<boolean>(() =>
-    getInitialState("formSubmitted", false),
-  );
+  const [patientName, setPatientName] = useState<string>("أحمد علي");
+  const [patientAge, setPatientAge] = useState<string>("");
+  const [requestReason, setRequestReason] = useState<string>("");
+  const [allergies, setAllergies] = useState<string>("");
+  const [notes, setNotes] = useState<string>("");
+  const [formSubmitted, setFormSubmitted] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   // Caregiver selection states
   const [sortBy, setSortBy] = useState<"distance" | "rating">("distance");
-  const [selectedProvider, setSelectedProvider] = useState<Caregiver | null>(() =>
-    getInitialState("selectedProvider", null),
-  );
-  const [orderConfirmed, setOrderConfirmed] = useState<boolean>(() =>
-    getInitialState("orderConfirmed", false),
-  );
+  const [selectedProvider, setSelectedProvider] = useState<Caregiver | null>(null);
+  const [orderConfirmed, setOrderConfirmed] = useState<boolean>(false);
   const [showMap, setShowMap] = useState(false);
-  const [activeStep, setActiveStep] = useState<number>(() => getInitialState("activeStep", 1)); // 0: sent, 1: pending, 2: accepted, 3: on the way
-  const [currentBookingId, setCurrentBookingId] = useState<number | null>(() =>
-    getInitialState("currentBookingId", null),
-  );
-  const [bookingStatus, setBookingStatus] = useState<string>(() =>
-    getInitialState("bookingStatus", "pending"),
-  );
+  const [activeStep, setActiveStep] = useState<number>(1); // 0: sent, 1: pending, 2: accepted, 3: on the way
+  const [currentBookingId, setCurrentBookingId] = useState<number | null>(null);
+  const [bookingStatus, setBookingStatus] = useState<string>("pending");
   const [specialistName, setSpecialistName] = useState("أحمد جلابي");
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
-    const stored =
-      localStorage.getItem("currentSpecialist") ||
-      localStorage.getItem("currentSpecialistName") ||
-      "أحمد جلابي";
-    setSpecialistName(stored);
+    try {
+      const stored =
+        localStorage.getItem("currentSpecialist") ||
+        localStorage.getItem("currentSpecialistName") ||
+        "أحمد جلابي";
+      setSpecialistName(stored);
+
+      const reqStored = localStorage.getItem("activeNursingRequest");
+      if (reqStored) {
+        const parsed = JSON.parse(reqStored);
+        if (parsed.selectedService !== undefined) setSelectedService(parsed.selectedService);
+        if (parsed.locationType !== undefined) setLocationType(parsed.locationType);
+        if (parsed.submitted !== undefined) setSubmitted(parsed.submitted);
+        if (parsed.patientName !== undefined) setPatientName(parsed.patientName);
+        if (parsed.patientAge !== undefined) setPatientAge(parsed.patientAge);
+        if (parsed.requestReason !== undefined) setRequestReason(parsed.requestReason);
+        if (parsed.allergies !== undefined) setAllergies(parsed.allergies);
+        if (parsed.notes !== undefined) setNotes(parsed.notes);
+        if (parsed.formSubmitted !== undefined) setFormSubmitted(parsed.formSubmitted);
+        if (parsed.selectedProvider !== undefined) setSelectedProvider(parsed.selectedProvider);
+        if (parsed.orderConfirmed !== undefined) setOrderConfirmed(parsed.orderConfirmed);
+        if (parsed.activeStep !== undefined) setActiveStep(parsed.activeStep);
+        if (parsed.currentBookingId !== undefined) setCurrentBookingId(parsed.currentBookingId);
+        if (parsed.bookingStatus !== undefined) setBookingStatus(parsed.bookingStatus);
+      } else {
+        const profile = localStorage.getItem("patientProfile");
+        if (profile) {
+          const parsed = JSON.parse(profile);
+          if (parsed.name) setPatientName(parsed.name);
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    setIsLoaded(true);
   }, []);
 
   const allServices = [...homeNursingServices, ...accompanimentServices];
@@ -178,6 +164,7 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
 
   // Sync state to localStorage
   useEffect(() => {
+    if (!isLoaded) return;
     if (selectedService !== null || orderConfirmed) {
       const requestData = {
         selectedService,
@@ -200,6 +187,7 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
       localStorage.removeItem("activeNursingRequest");
     }
   }, [
+    isLoaded,
     selectedService,
     locationType,
     submitted,

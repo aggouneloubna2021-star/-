@@ -87,8 +87,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "theme-color", content: "#0284C7" },
     ],
     links: [
+      {
+        rel: "manifest",
+        href: "/manifest.json",
+      },
+      {
+        rel: "apple-touch-icon",
+        href: "/apple-touch-icon.png",
+      },
       {
         rel: "stylesheet",
         href: appCss,
@@ -123,6 +132,25 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   useEffect(() => {
+    // Register Service Worker for offline exercises & clean up any stale shell caches
+    if (typeof window !== "undefined") {
+      if ("caches" in window) {
+        caches.delete("takafol-shell-cache-v1").catch(() => {});
+      }
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker
+          .register("/sw.js")
+          .then((reg) => {
+            // Check for updates to immediately apply fixed service worker
+            reg.update().catch(() => {});
+          })
+          .catch((err) => {
+            console.warn("[SW] Registration error:", err);
+          });
+      }
+    }
+
     try {
       if (!localStorage.getItem("specialists")) {
         const specs = LOCAL_SPECIALISTS.map((s) => ({
