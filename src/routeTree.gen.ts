@@ -10,12 +10,22 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as VideoCallRouteImport } from './routes/video-call'
+import { Route as TermsRouteImport } from './routes/terms'
+import { Route as SpecialistProfileRouteImport } from './routes/specialist-profile'
+import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ServicesRouteImport } from './routes/services'
+import { Route as SelectServiceRouteImport } from './routes/select-service'
 import { Route as SearchRouteImport } from './routes/search'
+import { Route as RegisterRouteImport } from './routes/register'
+import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as PaymentRouteImport } from './routes/payment'
+import { Route as PatientProfileRouteImport } from './routes/patient-profile'
 import { Route as PatientRouteImport } from './routes/patient'
 import { Route as NursingRouteImport } from './routes/nursing'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as ContactRouteImport } from './routes/contact'
+import { Route as BookingConfirmationRouteImport } from './routes/booking-confirmation'
 import { Route as AppointmentsRouteImport } from './routes/appointments'
 import { Route as IndexRouteImport } from './routes/index'
 
@@ -24,14 +34,54 @@ const VideoCallRoute = VideoCallRouteImport.update({
   path: '/video-call',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SpecialistProfileRoute = SpecialistProfileRouteImport.update({
+  id: '/specialist-profile',
+  path: '/specialist-profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupRoute = SignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ServicesRoute = ServicesRouteImport.update({
   id: '/services',
   path: '/services',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SelectServiceRoute = SelectServiceRouteImport.update({
+  id: '/select-service',
+  path: '/select-service',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SearchRoute = SearchRouteImport.update({
   id: '/search',
   path: '/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RegisterRoute = RegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentRoute = PaymentRouteImport.update({
+  id: '/payment',
+  path: '/payment',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PatientProfileRoute = PatientProfileRouteImport.update({
+  id: '/patient-profile',
+  path: '/patient-profile',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PatientRoute = PatientRouteImport.update({
@@ -54,6 +104,16 @@ const DashboardRoute = DashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ContactRoute = ContactRouteImport.update({
+  id: '/contact',
+  path: '/contact',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookingConfirmationRoute = BookingConfirmationRouteImport.update({
+  id: '/booking-confirmation',
+  path: '/booking-confirmation',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppointmentsRoute = AppointmentsRouteImport.update({
   id: '/appointments',
   path: '/appointments',
@@ -68,35 +128,65 @@ const IndexRoute = IndexRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/appointments': typeof AppointmentsRoute
+  '/booking-confirmation': typeof BookingConfirmationRoute
+  '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/nursing': typeof NursingRoute
   '/patient': typeof PatientRoute
+  '/patient-profile': typeof PatientProfileRoute
+  '/payment': typeof PaymentRoute
+  '/privacy': typeof PrivacyRoute
+  '/register': typeof RegisterRoute
   '/search': typeof SearchRoute
+  '/select-service': typeof SelectServiceRoute
   '/services': typeof ServicesRoute
+  '/signup': typeof SignupRoute
+  '/specialist-profile': typeof SpecialistProfileRoute
+  '/terms': typeof TermsRoute
   '/video-call': typeof VideoCallRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/appointments': typeof AppointmentsRoute
+  '/booking-confirmation': typeof BookingConfirmationRoute
+  '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/nursing': typeof NursingRoute
   '/patient': typeof PatientRoute
+  '/patient-profile': typeof PatientProfileRoute
+  '/payment': typeof PaymentRoute
+  '/privacy': typeof PrivacyRoute
+  '/register': typeof RegisterRoute
   '/search': typeof SearchRoute
+  '/select-service': typeof SelectServiceRoute
   '/services': typeof ServicesRoute
+  '/signup': typeof SignupRoute
+  '/specialist-profile': typeof SpecialistProfileRoute
+  '/terms': typeof TermsRoute
   '/video-call': typeof VideoCallRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/appointments': typeof AppointmentsRoute
+  '/booking-confirmation': typeof BookingConfirmationRoute
+  '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/nursing': typeof NursingRoute
   '/patient': typeof PatientRoute
+  '/patient-profile': typeof PatientProfileRoute
+  '/payment': typeof PaymentRoute
+  '/privacy': typeof PrivacyRoute
+  '/register': typeof RegisterRoute
   '/search': typeof SearchRoute
+  '/select-service': typeof SelectServiceRoute
   '/services': typeof ServicesRoute
+  '/signup': typeof SignupRoute
+  '/specialist-profile': typeof SpecialistProfileRoute
+  '/terms': typeof TermsRoute
   '/video-call': typeof VideoCallRoute
 }
 export interface FileRouteTypes {
@@ -104,46 +194,86 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/appointments'
+    | '/booking-confirmation'
+    | '/contact'
     | '/dashboard'
     | '/login'
     | '/nursing'
     | '/patient'
+    | '/patient-profile'
+    | '/payment'
+    | '/privacy'
+    | '/register'
     | '/search'
+    | '/select-service'
     | '/services'
+    | '/signup'
+    | '/specialist-profile'
+    | '/terms'
     | '/video-call'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/appointments'
+    | '/booking-confirmation'
+    | '/contact'
     | '/dashboard'
     | '/login'
     | '/nursing'
     | '/patient'
+    | '/patient-profile'
+    | '/payment'
+    | '/privacy'
+    | '/register'
     | '/search'
+    | '/select-service'
     | '/services'
+    | '/signup'
+    | '/specialist-profile'
+    | '/terms'
     | '/video-call'
   id:
     | '__root__'
     | '/'
     | '/appointments'
+    | '/booking-confirmation'
+    | '/contact'
     | '/dashboard'
     | '/login'
     | '/nursing'
     | '/patient'
+    | '/patient-profile'
+    | '/payment'
+    | '/privacy'
+    | '/register'
     | '/search'
+    | '/select-service'
     | '/services'
+    | '/signup'
+    | '/specialist-profile'
+    | '/terms'
     | '/video-call'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppointmentsRoute: typeof AppointmentsRoute
+  BookingConfirmationRoute: typeof BookingConfirmationRoute
+  ContactRoute: typeof ContactRoute
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
   NursingRoute: typeof NursingRoute
   PatientRoute: typeof PatientRoute
+  PatientProfileRoute: typeof PatientProfileRoute
+  PaymentRoute: typeof PaymentRoute
+  PrivacyRoute: typeof PrivacyRoute
+  RegisterRoute: typeof RegisterRoute
   SearchRoute: typeof SearchRoute
+  SelectServiceRoute: typeof SelectServiceRoute
   ServicesRoute: typeof ServicesRoute
+  SignupRoute: typeof SignupRoute
+  SpecialistProfileRoute: typeof SpecialistProfileRoute
+  TermsRoute: typeof TermsRoute
   VideoCallRoute: typeof VideoCallRoute
 }
 
@@ -156,6 +286,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VideoCallRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/specialist-profile': {
+      id: '/specialist-profile'
+      path: '/specialist-profile'
+      fullPath: '/specialist-profile'
+      preLoaderRoute: typeof SpecialistProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup': {
+      id: '/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/services': {
       id: '/services'
       path: '/services'
@@ -163,11 +314,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ServicesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/select-service': {
+      id: '/select-service'
+      path: '/select-service'
+      fullPath: '/select-service'
+      preLoaderRoute: typeof SelectServiceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/search': {
       id: '/search'
       path: '/search'
       fullPath: '/search'
       preLoaderRoute: typeof SearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/register': {
+      id: '/register'
+      path: '/register'
+      fullPath: '/register'
+      preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payment': {
+      id: '/payment'
+      path: '/payment'
+      fullPath: '/payment'
+      preLoaderRoute: typeof PaymentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/patient-profile': {
+      id: '/patient-profile'
+      path: '/patient-profile'
+      fullPath: '/patient-profile'
+      preLoaderRoute: typeof PatientProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/patient': {
@@ -198,6 +384,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/contact': {
+      id: '/contact'
+      path: '/contact'
+      fullPath: '/contact'
+      preLoaderRoute: typeof ContactRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/booking-confirmation': {
+      id: '/booking-confirmation'
+      path: '/booking-confirmation'
+      fullPath: '/booking-confirmation'
+      preLoaderRoute: typeof BookingConfirmationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/appointments': {
       id: '/appointments'
       path: '/appointments'
@@ -218,12 +418,22 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppointmentsRoute: AppointmentsRoute,
+  BookingConfirmationRoute: BookingConfirmationRoute,
+  ContactRoute: ContactRoute,
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
   NursingRoute: NursingRoute,
   PatientRoute: PatientRoute,
+  PatientProfileRoute: PatientProfileRoute,
+  PaymentRoute: PaymentRoute,
+  PrivacyRoute: PrivacyRoute,
+  RegisterRoute: RegisterRoute,
   SearchRoute: SearchRoute,
+  SelectServiceRoute: SelectServiceRoute,
   ServicesRoute: ServicesRoute,
+  SignupRoute: SignupRoute,
+  SpecialistProfileRoute: SpecialistProfileRoute,
+  TermsRoute: TermsRoute,
   VideoCallRoute: VideoCallRoute,
 }
 export const routeTree = rootRouteImport
