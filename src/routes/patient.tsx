@@ -37,9 +37,18 @@ import {
   ChevronUp,
   Inbox,
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, memo, useCallback, useMemo } from "react";
 import { LOCAL_SPECIALISTS } from "./search";
 import { ExerciseVideoPlayer } from "../components/ExerciseVideoPlayer";
+import {
+  BeneficiaryAccountInfo,
+  BeneficiaryType,
+  ChildProfile,
+  filterRequestsForPatientSpace,
+  getChildProfilesForGuardian,
+  getLoggedInBeneficiaryAccount,
+  getLoggedInBeneficiaryName,
+} from "@/lib/user-session";
 
 const userRole = "patient";
 
@@ -62,15 +71,35 @@ interface SentExercise {
 
 interface RequestItem {
   id: number;
+  bookingId?: number;
   patientId: string;
   patientName: string;
+  beneficiaryType?: BeneficiaryType;
+  patientAge?: string;
+  childName?: string;
+  childAge?: string;
+  childProfileId?: string;
+  accountEmail?: string;
+  guardianEmail?: string;
+  guardianName?: string;
   specialistId: number;
   specialistName: string;
   serviceType: string;
+  requestedService?: string;
+  specialty?: string;
+  service?: string;
   date: string;
   time: string;
+  selectedDate?: string;
+  selectedTime?: string;
+  visitType?: string;
+  isHomeVisit?: boolean;
   status: string;
   serviceCategory?: string;
+  notes?: string;
+  rejectionReason?: string;
+  rejectionDate?: string;
+  rejectionMessage?: string;
 }
 
 interface CareBooking {
@@ -79,6 +108,14 @@ interface CareBooking {
   specialistName: string;
   patientName: string;
   patientId: string;
+  beneficiaryType?: BeneficiaryType;
+  patientAge?: string;
+  childName?: string;
+  childAge?: string;
+  childProfileId?: string;
+  accountEmail?: string;
+  guardianEmail?: string;
+  guardianName?: string;
   status: string;
   date?: string;
   time?: string;
@@ -88,6 +125,384 @@ interface CareBooking {
   service?: string;
   isHomeVisit?: boolean;
 }
+
+const SessionCountdownDisplay = memo(function SessionCountdownDisplay({
+  sessionMode,
+  className,
+}: {
+  sessionMode: "future" | "ready" | "none";
+  className: string;
+}) {
+  const [countdownSeconds, setCountdownSeconds] = useState(() =>
+    sessionMode === "ready" ? 270 : 8130,
+  );
+
+  useEffect(() => {
+    if (sessionMode === "future") {
+      setCountdownSeconds(8130);
+    } else if (sessionMode === "ready") {
+      setCountdownSeconds(270);
+    }
+  }, [sessionMode]);
+
+  useEffect(() => {
+    if (sessionMode === "none") return;
+    const timer = setInterval(() => {
+      setCountdownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sessionMode]);
+
+  const hours = Math.floor(countdownSeconds / 3600);
+  const minutes = Math.floor((countdownSeconds % 3600) / 60);
+  const seconds = countdownSeconds % 60;
+  const formatNumber = (num: number) => num.toString().padStart(2, "0");
+
+  return (
+    <div className={className}>
+      {formatNumber(hours)}:{formatNumber(minutes)}:{formatNumber(seconds)}
+    </div>
+  );
+});
+
+const SessionReadyStatusButton = memo(function SessionReadyStatusButton({
+  sessionMode,
+  onEnterCall,
+  buttonClassName,
+}: {
+  sessionMode: "future" | "ready" | "none";
+  onEnterCall: () => void;
+  buttonClassName: string;
+}) {
+  const [countdownSeconds, setCountdownSeconds] = useState(() =>
+    sessionMode === "ready" ? 270 : 8130,
+  );
+
+  useEffect(() => {
+    if (sessionMode === "future") {
+      setCountdownSeconds(8130);
+    } else if (sessionMode === "ready") {
+      setCountdownSeconds(270);
+    }
+  }, [sessionMode]);
+
+  useEffect(() => {
+    if (sessionMode === "none" || countdownSeconds <= 300) return;
+    const timer = setInterval(() => {
+      setCountdownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sessionMode, countdownSeconds]);
+
+  if (sessionMode !== "none" && countdownSeconds <= 300) {
+    return (
+      <button onClick={onEnterCall} className={buttonClassName}>
+        <Video className="h-4 w-4" />
+        <span>دخول الجلسة الآن ⚡</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="text-center p-4 bg-slate-50 rounded-2xl border text-slate-700 text-xs font-black">
+      الموعد يقترب... استعد!
+    </div>
+  );
+});
+
+interface PatientNursingFormPayload {
+  patientName: string;
+  patientAge: string;
+  requestReason: string;
+  allergies: string;
+  notes: string;
+}
+
+const PatientNursingBookingForm = memo(function PatientNursingBookingForm({
+  serviceName,
+  autoBeneficiaryName,
+  onCancel,
+  onConfirm,
+}: {
+  serviceName: string;
+  autoBeneficiaryName: string;
+  onCancel: () => void;
+  onConfirm: (payload: PatientNursingFormPayload) => void;
+}) {
+  const [newPatientName, setNewPatientName] = useState(autoBeneficiaryName);
+  const [newPatientAge, setNewPatientAge] = useState("");
+  const [newRequestReason, setNewRequestReason] = useState("");
+  const [newAllergies, setNewAllergies] = useState("");
+  const [newNotes, setNewNotes] = useState("");
+  const [nursingFormError, setNursingFormError] = useState<string | null>(null);
+
+  const isAutoFetched = Boolean(autoBeneficiaryName);
+
+  useEffect(() => {
+    if (autoBeneficiaryName) {
+      setNewPatientName(autoBeneficiaryName);
+    }
+  }, [autoBeneficiaryName]);
+
+  const handleSubmit = () => {
+    if (!newPatientName.trim() || !newPatientAge.trim() || !newRequestReason.trim()) {
+      setNursingFormError("يرجى ملء جميع الحقول المطلوبة (*)");
+      return;
+    }
+    setNursingFormError(null);
+    onConfirm({
+      patientName: newPatientName.trim(),
+      patientAge: newPatientAge.trim(),
+      requestReason: newRequestReason.trim(),
+      allergies: newAllergies.trim(),
+      notes: newNotes.trim(),
+    });
+  };
+
+  return (
+    <div className="space-y-4 text-right animate-in fade-in duration-300">
+      <div className="flex items-center justify-between border-b pb-3 border-slate-100">
+        <div>
+          <span className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full text-xs font-black">
+            الخدمة المختارة: {serviceName}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-xs text-slate-500 hover:text-slate-800 font-bold flex items-center gap-1 cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 rotate-180" />
+          تغيير الخدمة
+        </button>
+      </div>
+
+      <div className="space-y-4">
+        <h4 className="text-sm font-black text-slate-800">بيانات المريض والطلب:</h4>
+
+        {nursingFormError && (
+          <div className="bg-red-50 text-red-600 p-3 rounded-xl text-xs font-bold text-right border border-red-100 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{nursingFormError}</span>
+          </div>
+        )}
+
+        {/* Patient Name */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-bold text-slate-700">
+              اسم المريض <span className="text-red-500">*</span>
+            </label>
+            {isAutoFetched && (
+              <span className="text-[10px] bg-sky-50 text-[#0284C7] font-black px-2 py-0.5 rounded-md">
+                ✓ تم جلب الاسم تلقائياً من حسابك
+              </span>
+            )}
+          </div>
+          <div className="relative">
+            <input
+              type="text"
+              required
+              readOnly={isAutoFetched}
+              value={newPatientName}
+              onChange={isAutoFetched ? undefined : (e) => setNewPatientName(e.target.value)}
+              placeholder="الاسم الكامل للمريض"
+              className={
+                isAutoFetched
+                  ? "w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 bg-slate-100/80 text-xs font-extrabold text-slate-600 transition-colors cursor-not-allowed select-none"
+                  : "w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50"
+              }
+            />
+            <User className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-405 w-4 h-4 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* Patient Age */}
+        <div className="space-y-1">
+          <label className="block text-xs font-bold text-slate-700">
+            العمر <span className="text-red-500">*</span>
+          </label>
+          <div className="relative">
+            <input
+              type="text"
+              required
+              value={newPatientAge}
+              onChange={(e) => setNewPatientAge(e.target.value)}
+              placeholder="عمر المريض (مثال: 65 سنة)"
+              className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50"
+            />
+            <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* Reason for Request */}
+        <div className="space-y-1">
+          <label className="block text-xs font-bold text-slate-700">
+            سبب الطلب / شكوى المريض المباشرة <span className="text-red-500">*</span>
+          </label>
+          <div className="relative">
+            <textarea
+              required
+              rows={3}
+              value={newRequestReason}
+              onChange={(e) => setNewRequestReason(e.target.value)}
+              placeholder="مثال: بحاجة لغيار جروح يومي بعد عملية جراحية..."
+              className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50 resize-none"
+            />
+            <FileText className="absolute right-3.5 top-3 text-slate-400 w-4 h-4 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* Allergies */}
+        <div className="space-y-1">
+          <label className="block text-xs font-bold text-slate-700">
+            هل توجد أي حساسية معروفة لدى المريض؟{" "}
+            <span className="text-slate-400 font-normal">(اختياري)</span>
+          </label>
+          <div className="relative">
+            <input
+              type="text"
+              value={newAllergies}
+              onChange={(e) => setNewAllergies(e.target.value)}
+              placeholder="مثال: حساسية من البنسلين، لا توجد..."
+              className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50"
+            />
+            <AlertCircle className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* Notes */}
+        <div className="space-y-1">
+          <label className="block text-xs font-bold text-slate-700">
+            ملاحظات إضافية لمقدم الخدمة{" "}
+            <span className="text-slate-400 font-normal">(اختياري)</span>
+          </label>
+          <div className="relative">
+            <textarea
+              rows={2}
+              value={newNotes}
+              onChange={(e) => setNewNotes(e.target.value)}
+              placeholder="أي توجيهات أو تفاصيل أخرى تود مشاركتها..."
+              className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50 resize-none"
+            />
+            <MessageSquare className="absolute right-3.5 top-3 text-slate-400 w-4 h-4 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex gap-3 pt-2">
+          <button
+            type="button"
+            onClick={handleSubmit}
+            className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm cursor-pointer text-center"
+          >
+            تأكيد وإرسال الطلب
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl text-xs transition-all cursor-pointer text-center"
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const PatientChatModal = memo(function PatientChatModal({ onClose }: { onClose: () => void }) {
+  const [chatMessage, setChatMessage] = useState("");
+  const [chatList, setChatList] = useState([
+    {
+      id: 1,
+      sender: "doctor",
+      text: "أهلاً بك، هل اطلعت على تمرين التكرار الصوتي لهذا الأسبوع؟",
+      time: "09:30 ص",
+    },
+    {
+      id: 2,
+      sender: "patient",
+      text: "نعم يا دكتورة، قمنا بالتمرن مرتين والنتائج ممتازة جداً.",
+      time: "10:15 ص",
+    },
+  ]);
+
+  const handleSendMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatMessage.trim()) return;
+    setChatList((prev) => [
+      ...prev,
+      { id: Date.now(), sender: "patient", text: chatMessage, time: "الآن" },
+    ]);
+    setChatMessage("");
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 z-40 flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl flex flex-col overflow-hidden max-h-[500px] border border-slate-200">
+        {/* Modal Header */}
+        <div className="bg-[#3B82F6] p-4 text-white flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-sm">
+              👩‍⚕️
+            </span>
+            <div>
+              <h4 className="text-xs font-black">أ. أمينة بوقرة</h4>
+              <span className="text-[9px] text-emerald-350 flex items-center gap-1 font-bold">
+                ● متصل الآن
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1 rounded-xl hover:bg-white/10 text-white cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Chat Messages */}
+        <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50 text-xs">
+          {chatList.map((msg) => (
+            <div
+              key={msg.id}
+              className={`flex ${msg.sender === "patient" ? "justify-start" : "justify-end"}`}
+            >
+              <div
+                className={`p-3 rounded-2xl max-w-[80%] space-y-1 ${
+                  msg.sender === "patient"
+                    ? "bg-[#3B82F6] text-white rounded-br-none"
+                    : "bg-white text-slate-800 border rounded-bl-none shadow-sm"
+                }`}
+              >
+                <p className="font-semibold leading-relaxed">{msg.text}</p>
+                <span className="block text-[8px] text-right opacity-65 font-mono">{msg.time}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Message Input form */}
+        <form onSubmit={handleSendMessage} className="p-3 border-t flex gap-2">
+          <input
+            type="text"
+            value={chatMessage}
+            onChange={(e) => setChatMessage(e.target.value)}
+            placeholder="اكتب رسالتك هنا للمختص..."
+            className="flex-1 border rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          />
+          <button
+            type="submit"
+            className="bg-[#3B82F6] hover:bg-[#2563EB] text-white px-4 rounded-xl text-xs font-black transition-all cursor-pointer"
+          >
+            إرسال
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+});
 
 function PatientPage() {
   const navigate = useNavigate();
@@ -99,9 +514,17 @@ function PatientPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [notifications, setNotifications] = useState<any[]>([]);
 
+  const lastRequestsRawRef = useRef<string | null>(null);
+  const lastExerciseRawRef = useRef<string | null>(null);
+  const lastNotifsRawRef = useRef<string | null>(null);
+  const lastBookingsRawRef = useRef<string | null>(null);
+  const lastChildProfilesRawRef = useRef<string | null>(null);
+
   useEffect(() => {
     const loadRequests = () => {
       const stored = localStorage.getItem("takafol_requests");
+      if (stored === lastRequestsRawRef.current) return;
+      lastRequestsRawRef.current = stored;
       if (stored) {
         try {
           const parsed = JSON.parse(stored);
@@ -131,7 +554,9 @@ function PatientPage() {
               deduped.push(req);
             }
             if (deduped.length !== parsed.length) {
-              localStorage.setItem("takafol_requests", JSON.stringify(deduped));
+              const serialized = JSON.stringify(deduped);
+              lastRequestsRawRef.current = serialized;
+              localStorage.setItem("takafol_requests", serialized);
             }
             setRequests(deduped);
           }
@@ -143,6 +568,8 @@ function PatientPage() {
 
     const loadSentExercise = () => {
       const stored = localStorage.getItem("sentExercise");
+      if (stored === lastExerciseRawRef.current) return;
+      lastExerciseRawRef.current = stored;
       if (stored) {
         try {
           setSentExercise(JSON.parse(stored));
@@ -156,6 +583,8 @@ function PatientPage() {
 
     const loadNotifications = () => {
       const stored = localStorage.getItem("patientNotifications");
+      if (stored === lastNotifsRawRef.current) return;
+      lastNotifsRawRef.current = stored;
       if (stored) {
         try {
           setNotifications(JSON.parse(stored));
@@ -168,14 +597,14 @@ function PatientPage() {
     };
 
     const loadProfile = () => {
-      try {
-        const stored = localStorage.getItem("patientProfile");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed.name) setNewPatientName(parsed.name);
-        }
-      } catch (e) {
-        console.error(e);
+      const account = getLoggedInBeneficiaryAccount();
+      setBeneficiaryAccount(account);
+      setAutoBeneficiaryName(account?.fullName || getLoggedInBeneficiaryName());
+      const rawProfiles = localStorage.getItem("takafol_child_profiles");
+      const cacheKey = `${account?.email || ""}::${rawProfiles || ""}`;
+      if (cacheKey !== lastChildProfilesRawRef.current) {
+        lastChildProfilesRawRef.current = cacheKey;
+        setChildProfiles(getChildProfilesForGuardian(account?.email));
       }
     };
 
@@ -187,6 +616,7 @@ function PatientPage() {
       loadRequests();
       loadSentExercise();
       loadNotifications();
+      loadProfile();
     }, 2000);
     return () => clearInterval(interval);
   }, []);
@@ -264,6 +694,8 @@ function PatientPage() {
     const checkActiveCareBooking = () => {
       try {
         const stored = localStorage.getItem("allBookings");
+        if (stored === lastBookingsRawRef.current) return;
+        lastBookingsRawRef.current = stored;
         if (stored) {
           const bookings = JSON.parse(stored);
           if (Array.isArray(bookings)) {
@@ -306,12 +738,16 @@ function PatientPage() {
   // States for the new nursing/care booking flow inside "مساحة المريض"
   const [showNursingServices, setShowNursingServices] = useState(false);
   const [selectedNursingService, setSelectedNursingService] = useState<string | null>(null);
-  const [newPatientName, setNewPatientName] = useState("أحمد علي");
-  const [newPatientAge, setNewPatientAge] = useState("");
-  const [newRequestReason, setNewRequestReason] = useState("");
-  const [newAllergies, setNewAllergies] = useState("");
-  const [newNotes, setNewNotes] = useState("");
-  const [nursingFormError, setNursingFormError] = useState<string | null>(null);
+  const [beneficiaryAccount, setBeneficiaryAccount] = useState<BeneficiaryAccountInfo | null>(() =>
+    getLoggedInBeneficiaryAccount(),
+  );
+  const [childProfiles, setChildProfiles] = useState<ChildProfile[]>(() =>
+    getChildProfilesForGuardian(getLoggedInBeneficiaryAccount()?.email),
+  );
+  const [selectedChildFilterKey, setSelectedChildFilterKey] = useState<string | null>(null);
+  const [autoBeneficiaryName, setAutoBeneficiaryName] = useState<string>(() =>
+    getLoggedInBeneficiaryName(),
+  );
 
   // Navigation / Video Call View states
   const [inVideoCall, setInVideoCall] = useState(false);
@@ -326,33 +762,6 @@ function PatientPage() {
   // States for Card 1 Simulation (Session Countdown)
   // 'future' = > 5 minutes, 'ready' = < 5 minutes (shows the Enter button), 'none' = no upcoming session
   const [sessionMode, setSessionMode] = useState<"future" | "ready" | "none">("future");
-  const [countdownSeconds, setCountdownSeconds] = useState(8130); // 02:15:30 (more than 5 minutes)
-
-  // React to simulation mode changes to set initial times
-  useEffect(() => {
-    if (sessionMode === "future") {
-      setCountdownSeconds(8130); // 2 hours 15 minutes 30 seconds
-    } else if (sessionMode === "ready") {
-      setCountdownSeconds(270); // 4 minutes 30 seconds (<= 5 mins)
-    }
-  }, [sessionMode]);
-
-  // Countdown timer ticking every second
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdownSeconds((prev) => {
-        if (prev > 0) return prev - 1;
-        return 0;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Format countdown seconds into h:m:s
-  const hours = Math.floor(countdownSeconds / 3600);
-  const minutes = Math.floor((countdownSeconds % 3600) / 60);
-  const seconds = countdownSeconds % 60;
-  const formatNumber = (num: number) => num.toString().padStart(2, "0");
 
   // States for Card 2 Simulation (Today's exercise) - Child Mode
   const [isVideoPlayingChild, setIsVideoPlayingChild] = useState(false);
@@ -405,21 +814,6 @@ function PatientPage() {
   const [isCallingVoice, setIsCallingVoice] = useState(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<string | null>(null);
-  const [chatMessage, setChatMessage] = useState("");
-  const [chatList, setChatList] = useState([
-    {
-      id: 1,
-      sender: "doctor",
-      text: "أهلاً بك، هل اطلعت على تمرين التكرار الصوتي لهذا الأسبوع؟",
-      time: "09:30 ص",
-    },
-    {
-      id: 2,
-      sender: "patient",
-      text: "نعم يا دكتورة، قمنا بالتمرن مرتين والنتائج ممتازة جداً.",
-      time: "10:15 ص",
-    },
-  ]);
 
   // Active Tab state: 'speech' (الأرطوفونيا), 'psych' (الدعم النفسي), 'nursing' (التمريض والمرافقة)
   const [activeTab, setActiveTab] = useState<"speech" | "psych" | "nursing">("speech");
@@ -429,105 +823,96 @@ function PatientPage() {
     setShowNursingServices(false);
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatMessage.trim()) return;
-    setChatList([
-      ...chatList,
-      { id: Date.now(), sender: "patient", text: chatMessage, time: "الآن" },
-    ]);
-    setChatMessage("");
-  };
+  const handleConfirmBooking = useCallback(
+    (payload: PatientNursingFormPayload) => {
+      const serviceId = selectedNursingService;
+      if (!serviceId) return;
 
-  const handleConfirmBooking = () => {
-    if (!newPatientName.trim() || !newPatientAge.trim() || !newRequestReason.trim()) {
-      setNursingFormError("يرجى ملء جميع الحقول المطلوبة (*)");
-      return;
-    }
-    setNursingFormError(null);
+      const serviceName =
+        serviceId === "injection"
+          ? "حقن وإبر 💉"
+          : serviceId === "wound_dressing"
+            ? "غيار على الجروح 🩹"
+            : serviceId === "hospital_escort"
+              ? "مرافقة للمستشفى 🏥"
+              : serviceId === "elderly_sitting"
+                ? "جليس مسن 👵"
+                : serviceId === "patient_sitting"
+                  ? "جليس مريض 🧑🦽"
+                  : "مرافقة طفل 👧";
 
-    const serviceId = selectedNursingService;
-    if (!serviceId) return;
-
-    const serviceName =
-      serviceId === "injection"
-        ? "حقن وإبر 💉"
-        : serviceId === "wound_dressing"
-          ? "غيار على الجروح 🩹"
-          : serviceId === "hospital_escort"
-            ? "مرافقة للمستشفى 🏥"
-            : serviceId === "elderly_sitting"
-              ? "جليس مسن 👵"
-              : serviceId === "patient_sitting"
-                ? "جليس مريض 🧑🦽"
-                : "مرافقة طفل 👧";
-
-    const bookingId = Date.now();
-    const newBooking: CareBooking = {
-      bookingId: bookingId,
-      specialistId: 999,
-      specialistName: "مقدم الرعاية المناوب (تكفل)",
-      patientName: newPatientName,
-      patientId: "patient-101",
-      status: "pending",
-      date: new Date().toLocaleDateString("ar-EG"),
-      time: "في أقرب وقت",
-      serviceType: serviceName,
-      requestedService: serviceName,
-      specialty: "تمريض ومرافقة",
-      service: "care",
-      isHomeVisit: true,
-      visitType: "زيارة منزلية 🏠",
-    };
-
-    try {
-      const stored = localStorage.getItem("allBookings");
-      const currentList = stored ? JSON.parse(stored) : [];
-      currentList.unshift(newBooking);
-      localStorage.setItem("allBookings", JSON.stringify(currentList));
-
-      // Also save to takafol_requests so it appears in "سجل متابعة الخدمة والطلبات المباشرة"
-      const newRequest: RequestItem = {
-        id: bookingId,
+      const bookingId = Date.now();
+      const currentAccount = getLoggedInBeneficiaryAccount();
+      const newBooking: CareBooking = {
         bookingId: bookingId,
-        patientId: "patient-101",
-        patientName: newPatientName,
         specialistId: 999,
         specialistName: "مقدم الرعاية المناوب (تكفل)",
+        patientName: payload.patientName,
+        patientId: "patient-101",
+        patientAge: payload.patientAge,
+        accountEmail: currentAccount?.email || undefined,
+        status: "pending",
+        date: new Date().toLocaleDateString("ar-EG"),
+        time: "في أقرب وقت",
         serviceType: serviceName,
         requestedService: serviceName,
         specialty: "تمريض ومرافقة",
-        date: new Date().toLocaleDateString("ar-EG"),
-        time: "في أقرب وقت",
-        status: "pending",
+        service: "care",
         isHomeVisit: true,
         visitType: "زيارة منزلية 🏠",
-        serviceCategory: "nursing",
       };
 
-      const storedReqs = localStorage.getItem("takafol_requests");
-      const currentReqs = storedReqs ? JSON.parse(storedReqs) : [];
-      currentReqs.unshift(newRequest);
-      localStorage.setItem("takafol_requests", JSON.stringify(currentReqs));
+      try {
+        const stored = localStorage.getItem("allBookings");
+        const currentList = stored ? JSON.parse(stored) : [];
+        currentList.unshift(newBooking);
+        const bookingsRaw = JSON.stringify(currentList);
+        lastBookingsRawRef.current = bookingsRaw;
+        localStorage.setItem("allBookings", bookingsRaw);
 
-      // Update state immediately
-      setRequests(currentReqs);
+        // Also save to takafol_requests so it appears in "سجل متابعة الخدمة والطلبات المباشرة"
+        const newRequest: RequestItem = {
+          id: bookingId,
+          bookingId: bookingId,
+          patientId: "patient-101",
+          patientName: payload.patientName,
+          patientAge: payload.patientAge,
+          accountEmail: currentAccount?.email || undefined,
+          specialistId: 999,
+          specialistName: "مقدم الرعاية المناوب (تكفل)",
+          serviceType: serviceName,
+          requestedService: serviceName,
+          specialty: "تمريض ومرافقة",
+          date: new Date().toLocaleDateString("ar-EG"),
+          time: "في أقرب وقت",
+          status: "pending",
+          isHomeVisit: true,
+          visitType: "زيارة منزلية 🏠",
+          serviceCategory: "nursing",
+        };
 
-      // Update state immediately to show the tracker
-      setActiveCareBooking(newBooking);
+        const storedReqs = localStorage.getItem("takafol_requests");
+        const currentReqs = storedReqs ? JSON.parse(storedReqs) : [];
+        currentReqs.unshift(newRequest);
+        const reqsRaw = JSON.stringify(currentReqs);
+        lastRequestsRawRef.current = reqsRaw;
+        localStorage.setItem("takafol_requests", reqsRaw);
 
-      // Reset form states
-      setShowNursingServices(false);
-      setSelectedNursingService(null);
-      setNewPatientName("");
-      setNewPatientAge("");
-      setNewRequestReason("");
-      setNewAllergies("");
-      setNewNotes("");
-    } catch (e) {
-      console.error(e);
-    }
-  };
+        // Update state immediately
+        setRequests(currentReqs);
+
+        // Update state immediately to show the tracker
+        setActiveCareBooking(newBooking);
+
+        // Reset form states
+        setShowNursingServices(false);
+        setSelectedNursingService(null);
+      } catch (e) {
+        console.error(e);
+      }
+    },
+    [selectedNursingService],
+  );
 
   const renderNursingBookingFlow = () => {
     if (selectedNursingService === null) {
@@ -583,7 +968,6 @@ function PatientPage() {
                     key={s.id}
                     onClick={() => {
                       setSelectedNursingService(s.id);
-                      setNursingFormError(null);
                     }}
                     className="w-full text-right bg-white rounded-2xl shadow-md p-6 border border-slate-100 transition-all hover:translate-y-[-2px] hover:shadow-lg cursor-pointer flex flex-col items-start gap-3"
                   >
@@ -613,7 +997,6 @@ function PatientPage() {
                     key={s.id}
                     onClick={() => {
                       setSelectedNursingService(s.id);
-                      setNursingFormError(null);
                     }}
                     className="w-full text-right bg-white rounded-2xl shadow-md p-6 border border-slate-100 transition-all hover:translate-y-[-2px] hover:shadow-lg cursor-pointer flex flex-col items-start gap-3"
                   >
@@ -647,153 +1030,14 @@ function PatientPage() {
                 : "مرافقة طفل 👧";
 
     return (
-      <div className="space-y-4 text-right animate-in fade-in duration-300">
-        <div className="flex items-center justify-between border-b pb-3 border-slate-100">
-          <div>
-            <span className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full text-xs font-black">
-              الخدمة المختارة: {serviceName}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedNursingService(null);
-              setNursingFormError(null);
-            }}
-            className="text-xs text-slate-500 hover:text-slate-800 font-bold flex items-center gap-1 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 rotate-180" />
-            تغيير الخدمة
-          </button>
-        </div>
-
-        <div className="space-y-4">
-          <h4 className="text-sm font-black text-slate-800">بيانات المريض والطلب:</h4>
-
-          {nursingFormError && (
-            <div className="bg-red-50 text-red-600 p-3 rounded-xl text-xs font-bold text-right border border-red-100 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{nursingFormError}</span>
-            </div>
-          )}
-
-          {/* Patient Name */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-bold text-slate-700">
-                اسم المريض <span className="text-red-500">*</span>
-              </label>
-              <span className="text-[10px] bg-sky-50 text-[#0284C7] font-black px-2 py-0.5 rounded-md">
-                ✓ تم جلب الاسم تلقائياً من حسابك
-              </span>
-            </div>
-            <div className="relative">
-              <input
-                type="text"
-                required
-                readOnly
-                value={newPatientName}
-                placeholder="الاسم الكامل للمريض"
-                className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 bg-slate-100/80 text-xs font-extrabold text-slate-600 transition-colors cursor-not-allowed select-none"
-              />
-              <User className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-405 w-4 h-4 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Patient Age */}
-          <div className="space-y-1">
-            <label className="block text-xs font-bold text-slate-700">
-              العمر <span className="text-red-500">*</span>
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                required
-                value={newPatientAge}
-                onChange={(e) => setNewPatientAge(e.target.value)}
-                placeholder="عمر المريض (مثال: 65 سنة)"
-                className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50"
-              />
-              <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Reason for Request */}
-          <div className="space-y-1">
-            <label className="block text-xs font-bold text-slate-700">
-              سبب الطلب / شكوى المريض المباشرة <span className="text-red-500">*</span>
-            </label>
-            <div className="relative">
-              <textarea
-                required
-                rows={3}
-                value={newRequestReason}
-                onChange={(e) => setNewRequestReason(e.target.value)}
-                placeholder="مثال: بحاجة لغيار جروح يومي بعد عملية جراحية..."
-                className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50 resize-none"
-              />
-              <FileText className="absolute right-3.5 top-3 text-slate-400 w-4 h-4 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Allergies */}
-          <div className="space-y-1">
-            <label className="block text-xs font-bold text-slate-700">
-              هل توجد أي حساسية معروفة لدى المريض؟{" "}
-              <span className="text-slate-400 font-normal">(اختياري)</span>
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={newAllergies}
-                onChange={(e) => setNewAllergies(e.target.value)}
-                placeholder="مثال: حساسية من البنسلين، لا توجد..."
-                className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50"
-              />
-              <AlertCircle className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Notes */}
-          <div className="space-y-1">
-            <label className="block text-xs font-bold text-slate-700">
-              ملاحظات إضافية لمقدم الخدمة{" "}
-              <span className="text-slate-400 font-normal">(اختياري)</span>
-            </label>
-            <div className="relative">
-              <textarea
-                rows={2}
-                value={newNotes}
-                onChange={(e) => setNewNotes(e.target.value)}
-                placeholder="أي توجيهات أو تفاصيل أخرى تود مشاركتها..."
-                className="w-full pl-4 pr-10 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs font-medium text-slate-900 transition-colors bg-slate-50/50 resize-none"
-              />
-              <MessageSquare className="absolute right-3.5 top-3 text-slate-400 w-4 h-4 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={handleConfirmBooking}
-              className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm cursor-pointer text-center"
-            >
-              تأكيد وإرسال الطلب
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedNursingService(null);
-                setNursingFormError(null);
-              }}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl text-xs transition-all cursor-pointer text-center"
-            >
-              إلغاء
-            </button>
-          </div>
-        </div>
-      </div>
+      <PatientNursingBookingForm
+        serviceName={serviceName}
+        autoBeneficiaryName={autoBeneficiaryName}
+        onCancel={() => {
+          setSelectedNursingService(null);
+        }}
+        onConfirm={handleConfirmBooking}
+      />
     );
   };
 
@@ -906,13 +1150,52 @@ function PatientPage() {
     return "speech";
   };
 
+  const linkedChildProfiles = useMemo(() => {
+    const currentEmail = (beneficiaryAccount?.email || "").trim().toLowerCase();
+    const map = new Map<string, { key: string; name: string; age: string }>();
+
+    for (const profile of childProfiles) {
+      const key = profile.id || `${profile.name.trim().toLowerCase()}__${profile.age.trim()}`;
+      if (!map.has(key)) {
+        map.set(key, { key, name: profile.name, age: profile.age });
+      }
+    }
+
+    for (const req of myRequests) {
+      if (req.beneficiaryType !== "child") continue;
+      if (currentEmail) {
+        const reqGuardian = (req.guardianEmail || req.accountEmail || "").trim().toLowerCase();
+        if (reqGuardian && reqGuardian !== currentEmail) continue;
+      }
+      const cName = (req.childName || req.patientName || "").trim();
+      const cAge = (req.childAge || req.patientAge || "").trim();
+      if (!cName) continue;
+      const key = req.childProfileId || `${cName.toLowerCase()}__${cAge}`;
+      if (!map.has(key)) {
+        map.set(key, { key, name: cName, age: cAge });
+      }
+    }
+
+    return Array.from(map.values());
+  }, [childProfiles, myRequests, beneficiaryAccount?.email]);
+
   const renderRequestsLogSection = () => {
     const activeTabCategory =
       activeTab === "speech" ? "speech" : activeTab === "psych" ? "psychology" : "nursing";
 
-    const filteredRequests = myRequests.filter(
+    const categoryRequests = myRequests.filter(
       (req) => getInferredCategory(req) === activeTabCategory,
     );
+
+    const isSplitByAgeMode = activeTab !== "nursing";
+
+    const { filtered: filteredRequests, legacyUncategorizedCount } = filterRequestsForPatientSpace({
+      requests: categoryRequests,
+      isSplitByAgeMode,
+      isAdult,
+      accountEmail: beneficiaryAccount?.email,
+      selectedChildFilterKey,
+    });
 
     // Deduplicate requests so each unique request appears only once with accurate info and one status
     const seenRequestKeys = new Set<string>();
@@ -927,12 +1210,13 @@ function PatientPage() {
       const date = (req.date || req.selectedDate || "").trim();
       const time = (req.time || req.selectedTime || "").trim();
       const patient = (req.patientName || "").trim().toLowerCase();
-      const contentKey = `${patient}|${spec}|${service}|${date}|${time}`;
-      if (contentKey.length > 5 && seenRequestKeys.has(`content:${contentKey}`)) return false;
+      const bType = req.beneficiaryType || "";
+      const contentKey = `${bType}|${patient}|${spec}|${service}|${date}|${time}`;
+      if (contentKey.length > 6 && seenRequestKeys.has(`content:${contentKey}`)) return false;
 
       if (bId) seenRequestKeys.add(`bid:${bId}`);
       if (rId) seenRequestKeys.add(`rid:${rId}`);
-      if (contentKey.length > 5) seenRequestKeys.add(`content:${contentKey}`);
+      if (contentKey.length > 6) seenRequestKeys.add(`content:${contentKey}`);
       return true;
     });
 
@@ -997,6 +1281,78 @@ function PatientPage() {
         >
           <div className="overflow-hidden">
             <div className="space-y-4 pt-1">
+              {/* Beneficiary Profile Strip strictly scoped to current mode ("أنا بالغ" vs "أنا طفل") */}
+              {isSplitByAgeMode && isAdult && (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 font-extrabold text-slate-800">
+                    <span>👨</span>
+                    <span>ملف المستفيد البالغ:</span>
+                    <span className="text-[#0284C7]">
+                      {beneficiaryAccount?.fullName || "حساب المستفيد البالغ"}
+                    </span>
+                  </div>
+                  <span className="text-[10px] bg-sky-50 text-[#0284C7] font-black px-2.5 py-1 rounded-lg border border-sky-100">
+                    حجوزات البالغين فقط
+                  </span>
+                </div>
+              )}
+
+              {isSplitByAgeMode && !isAdult && (
+                <div className="bg-sky-50/60 border border-sky-100 rounded-2xl p-3.5 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-extrabold text-slate-800">
+                      <span>🧒</span>
+                      <span>ملفات الأطفال المرتبطة بحساب الولي:</span>
+                      {beneficiaryAccount?.fullName && (
+                        <span className="text-[#0284C7]">({beneficiaryAccount.fullName})</span>
+                      )}
+                    </div>
+                    <span className="text-[10px] bg-white text-[#0284C7] font-black px-2.5 py-1 rounded-lg border border-sky-100">
+                      حجوزات الأطفال فقط
+                    </span>
+                  </div>
+                  {linkedChildProfiles.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedChildFilterKey(null)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                          selectedChildFilterKey === null
+                            ? "bg-[#0284C7] text-white border-[#0284C7]"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        جميع الأطفال ({linkedChildProfiles.length})
+                      </button>
+                      {linkedChildProfiles.map((child) => (
+                        <button
+                          key={child.key}
+                          type="button"
+                          onClick={() =>
+                            setSelectedChildFilterKey((prev) =>
+                              prev === child.key ? null : child.key,
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                            selectedChildFilterKey === child.key
+                              ? "bg-[#0284C7] text-white border-[#0284C7]"
+                              : "bg-white text-slate-700 border-sky-200 hover:bg-sky-50"
+                          }`}
+                        >
+                          👶 {child.name}
+                          {child.age ? ` — ${child.age}` : ""}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 font-semibold">
+                      لا توجد ملفات أطفال مسجلة بعد. اختر «طفلي (قاصر)» عند حجز الموعد لإضافة ملف
+                      الطفل وربطه بحسابك.
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* If we are showing the nursing request creation form */}
               {showNursingServices && (
                 <div className="bg-slate-50 p-4 rounded-2xl border border-slate-150 text-right mb-4">
@@ -1072,12 +1428,34 @@ function PatientPage() {
                                   {req.time || req.selectedTime}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1.5 col-span-1 sm:col-span-2 justify-start">
-                                <span>👤</span>
-                                <span className="text-slate-500">اسم المريض:</span>
-                                <span className="text-slate-900 font-extrabold">
-                                  {req.patientName}
-                                </span>
+                              <div className="flex flex-wrap items-center gap-2 col-span-1 sm:col-span-2 justify-start">
+                                <div className="flex items-center gap-1.5">
+                                  <span>👤</span>
+                                  <span className="text-slate-500">اسم المريض:</span>
+                                  <span className="text-slate-900 font-extrabold">
+                                    {req.patientName}
+                                  </span>
+                                </div>
+                                {req.beneficiaryType === "adult" && (
+                                  <span className="px-2 py-0.5 rounded-md bg-sky-50 text-[#0284C7] border border-sky-100 text-[10px] font-black">
+                                    👨 بالغ
+                                  </span>
+                                )}
+                                {req.beneficiaryType === "child" && (
+                                  <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black">
+                                    🧒 طفل (قاصر)
+                                  </span>
+                                )}
+                                {(req.childAge || req.patientAge) && (
+                                  <span className="px-2 py-0.5 rounded-md bg-white text-slate-700 border border-slate-200 text-[10px] font-bold">
+                                    🎂 العمر: {req.childAge || req.patientAge}
+                                  </span>
+                                )}
+                                {req.beneficiaryType === "child" && req.guardianName && (
+                                  <span className="px-2 py-0.5 rounded-md bg-white text-slate-600 border border-slate-200 text-[10px] font-bold">
+                                    👨‍👧 حساب الولي: {req.guardianName}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1252,9 +1630,23 @@ function PatientPage() {
               ) : !showNursingServices ? (
                 <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400 gap-2">
                   <Inbox className="h-10 w-10 text-slate-300" />
-                  <p className="text-xs font-bold">لا توجد طلبات في هذا القسم حالياً</p>
+                  <p className="text-xs font-bold">
+                    {isSplitByAgeMode
+                      ? isAdult
+                        ? "لا توجد حجوزات للبالغين في هذا القسم حالياً"
+                        : "لا توجد حجوزات للأطفال في هذا القسم حالياً"
+                      : "لا توجد طلبات في هذا القسم حالياً"}
+                  </p>
                 </div>
               ) : null}
+
+              {legacyUncategorizedCount > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70 text-[11px] font-bold text-amber-900 text-right">
+                  ℹ️ توجد {legacyUncategorizedCount} حجوزات سابقة محفوظة بدون تحديد الفئة (بالغ /
+                  طفل). تم الإبقاء عليها كما هي دون تصنيفها بالتخمين للحفاظ على دقة الفصل بين
+                  القسمين.
+                </div>
+              )}
 
               {/* Clear Log button */}
               <div className="flex justify-start text-[11px] pt-1">
@@ -2116,9 +2508,10 @@ function PatientPage() {
                       {sessionMode !== "none" ? (
                         <>
                           <div className="space-y-1.5">
-                            <div className="text-3xl font-black text-sky-950 font-mono tracking-wider bg-white/80 py-3 px-4 rounded-xl inline-block border border-sky-100 shadow-sm">
-                              {formatNumber(hours)}:{formatNumber(minutes)}:{formatNumber(seconds)}
-                            </div>
+                            <SessionCountdownDisplay
+                              sessionMode={sessionMode}
+                              className="text-3xl font-black text-sky-950 font-mono tracking-wider bg-white/80 py-3 px-4 rounded-xl inline-block border border-sky-100 shadow-sm"
+                            />
                           </div>
 
                           <div className="p-3 bg-white/60 rounded-2xl border border-sky-100 inline-block">
@@ -2477,9 +2870,10 @@ function PatientPage() {
                       {sessionMode !== "none" ? (
                         <>
                           <div className="space-y-1.5">
-                            <div className="text-3xl font-black text-sky-950 font-mono tracking-wider bg-white/80 py-3 px-4 rounded-xl inline-block border border-sky-100 shadow-sm">
-                              {formatNumber(hours)}:{formatNumber(minutes)}:{formatNumber(seconds)}
-                            </div>
+                            <SessionCountdownDisplay
+                              sessionMode={sessionMode}
+                              className="text-3xl font-black text-sky-950 font-mono tracking-wider bg-white/80 py-3 px-4 rounded-xl inline-block border border-sky-100 shadow-sm"
+                            />
                           </div>
 
                           <div className="p-3 bg-white/60 rounded-2xl border border-sky-100 inline-block">
@@ -2880,7 +3274,9 @@ function PatientPage() {
                       مساحة علاج النطق واللغة (الأرطوفونيا)
                     </span>
                     <h2 className="text-2xl md:text-3xl font-black text-white">
-                      مرحباً بك، أحمد 👨
+                      {beneficiaryAccount?.fullName
+                        ? `مرحباً بك، ${beneficiaryAccount.fullName} 👨`
+                        : "مرحباً بك 👨"}
                     </h2>
                     <p className="text-sm md:text-base text-slate-300">
                       تابع تقدمك الشخصي، مواعيد الجلسات الطبية القادمة، وتواصل بكل سهولة مع الممارس
@@ -2913,9 +3309,10 @@ function PatientPage() {
                             <p className="text-[10px] font-bold text-slate-500">
                               الوقت المتبقي حتى الجلسة التالية:
                             </p>
-                            <div className="text-2xl font-black text-[#3B82F6] font-mono tracking-wider bg-white py-1.5 px-3 rounded-lg inline-block border border-indigo-100 shadow-sm">
-                              {formatNumber(hours)}:{formatNumber(minutes)}:{formatNumber(seconds)}
-                            </div>
+                            <SessionCountdownDisplay
+                              sessionMode={sessionMode}
+                              className="text-2xl font-black text-[#3B82F6] font-mono tracking-wider bg-white py-1.5 px-3 rounded-lg inline-block border border-indigo-100 shadow-sm"
+                            />
                           </div>
 
                           {/* Appointment 1 */}
@@ -2947,19 +3344,11 @@ function PatientPage() {
                     </div>
 
                     <div className="mt-6 space-y-2">
-                      {sessionMode !== "none" && countdownSeconds <= 300 ? (
-                        <button
-                          onClick={() => setInVideoCall(true)}
-                          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black py-4 px-6 rounded-2xl shadow-md cursor-pointer transition-all text-center flex items-center justify-center gap-2 border-b-4 border-emerald-800"
-                        >
-                          <Video className="h-4 w-4" />
-                          <span>دخول الجلسة الآن ⚡</span>
-                        </button>
-                      ) : (
-                        <div className="text-center p-4 bg-slate-50 rounded-2xl border text-slate-700 text-xs font-black">
-                          الموعد يقترب... استعد!
-                        </div>
-                      )}
+                      <SessionReadyStatusButton
+                        sessionMode={sessionMode}
+                        onEnterCall={() => setInVideoCall(true)}
+                        buttonClassName="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black py-4 px-6 rounded-2xl shadow-md cursor-pointer transition-all text-center flex items-center justify-center gap-2 border-b-4 border-emerald-800"
+                      />
                     </div>
                   </div>
 
@@ -3291,7 +3680,9 @@ function PatientPage() {
                       مساحة الدعم النفسي والتمكين السلوكي
                     </span>
                     <h2 className="text-2xl md:text-3xl font-black text-white">
-                      مرحباً بك، أحمد 👨
+                      {beneficiaryAccount?.fullName
+                        ? `مرحباً بك، ${beneficiaryAccount.fullName} 👨`
+                        : "مرحباً بك 👨"}
                     </h2>
                     <p className="text-sm md:text-base text-slate-300">
                       تابع برامج الإرشاد النفسي والسلوكي المتكاملة، وطبق تمارين الاسترخاء والتأمل
@@ -3324,9 +3715,10 @@ function PatientPage() {
                             <p className="text-[10px] font-bold text-slate-500">
                               الوقت المتبقي حتى الجلسة التالية:
                             </p>
-                            <div className="text-2xl font-black text-teal-600 font-mono tracking-wider bg-white py-1.5 px-3 rounded-lg inline-block border border-teal-100 shadow-sm">
-                              {formatNumber(hours)}:{formatNumber(minutes)}:{formatNumber(seconds)}
-                            </div>
+                            <SessionCountdownDisplay
+                              sessionMode={sessionMode}
+                              className="text-2xl font-black text-teal-600 font-mono tracking-wider bg-white py-1.5 px-3 rounded-lg inline-block border border-teal-100 shadow-sm"
+                            />
                           </div>
 
                           {/* Appointment 1 */}
@@ -3360,19 +3752,11 @@ function PatientPage() {
                     </div>
 
                     <div className="mt-6 space-y-2">
-                      {sessionMode !== "none" && countdownSeconds <= 300 ? (
-                        <button
-                          onClick={() => setInVideoCall(true)}
-                          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black py-4 px-6 rounded-2xl shadow-md cursor-pointer transition-all text-center flex items-center justify-center gap-2 border-b-4 border-emerald-800"
-                        >
-                          <Video className="h-4 w-4" />
-                          <span>دخول الجلسة الآن ⚡</span>
-                        </button>
-                      ) : (
-                        <div className="text-center p-4 bg-slate-50 rounded-2xl border text-slate-700 text-xs font-black">
-                          الموعد يقترب... استعد!
-                        </div>
-                      )}
+                      <SessionReadyStatusButton
+                        sessionMode={sessionMode}
+                        onEnterCall={() => setInVideoCall(true)}
+                        buttonClassName="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black py-4 px-6 rounded-2xl shadow-md cursor-pointer transition-all text-center flex items-center justify-center gap-2 border-b-4 border-emerald-800"
+                      />
                     </div>
                   </div>
 
@@ -3794,72 +4178,7 @@ function PatientPage() {
       )}
 
       {/* Elegant Simulated Adult Message Chat Modal */}
-      {showChatModal && (
-        <div className="fixed inset-0 bg-black/60 z-40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl flex flex-col overflow-hidden max-h-[500px] border border-slate-200">
-            {/* Modal Header */}
-            <div className="bg-[#3B82F6] p-4 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-sm">
-                  👩‍⚕️
-                </span>
-                <div>
-                  <h4 className="text-xs font-black">أ. أمينة بوقرة</h4>
-                  <span className="text-[9px] text-emerald-350 flex items-center gap-1 font-bold">
-                    ● متصل الآن
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowChatModal(false)}
-                className="p-1 rounded-xl hover:bg-white/10 text-white cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Chat Messages */}
-            <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50 text-xs">
-              {chatList.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${msg.sender === "patient" ? "justify-start" : "justify-end"}`}
-                >
-                  <div
-                    className={`p-3 rounded-2xl max-w-[80%] space-y-1 ${
-                      msg.sender === "patient"
-                        ? "bg-[#3B82F6] text-white rounded-br-none"
-                        : "bg-white text-slate-800 border rounded-bl-none shadow-sm"
-                    }`}
-                  >
-                    <p className="font-semibold leading-relaxed">{msg.text}</p>
-                    <span className="block text-[8px] text-right opacity-65 font-mono">
-                      {msg.time}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Message Input form */}
-            <form onSubmit={handleSendMessage} className="p-3 border-t flex gap-2">
-              <input
-                type="text"
-                value={chatMessage}
-                onChange={(e) => setChatMessage(e.target.value)}
-                placeholder="اكتب رسالتك هنا للمختص..."
-                className="flex-1 border rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-              <button
-                type="submit"
-                className="bg-[#3B82F6] hover:bg-[#2563EB] text-white px-4 rounded-xl text-xs font-black transition-all cursor-pointer"
-              >
-                إرسال
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+      {showChatModal && <PatientChatModal onClose={() => setShowChatModal(false)} />}
 
       {/* 1. Voice Call Modal (📞 صوت) */}
       {showVoiceModal && (

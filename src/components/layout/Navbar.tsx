@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Menu, X } from "lucide-react";
-import React, { useState } from "react";
+import React, { memo, useState } from "react";
 
 const links = [
   { to: "/", text: "الرئيسية" },
@@ -9,7 +9,7 @@ const links = [
   { to: "/patient", text: "مساحة المريض" },
 ];
 
-export function Navbar() {
+export const Navbar = memo(function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
@@ -36,7 +36,6 @@ export function Navbar() {
                   "text-[#1E3A5F] hover:text-[#0284C7] inline-flex items-center gap-1.5 px-1 h-16 border-b-2 border-transparent text-sm font-medium transition",
               }}
             >
-              {link.icon && <link.icon className="w-4 h-4" />}
               <span>{link.text}</span>
             </Link>
           ))}
@@ -70,7 +69,6 @@ export function Navbar() {
               }}
               onClick={() => setIsOpen(false)}
             >
-              {link.icon && <link.icon className="w-4 h-4" />}
               <span>{link.text}</span>
             </Link>
           ))}
@@ -78,9 +76,9 @@ export function Navbar() {
       )}
     </nav>
   );
-}
+});
 
-export function Footer() {
+export const Footer = memo(function Footer() {
   return (
     <footer
       className="mt-24 border-t border-slate-100 bg-slate-50 py-10 text-center text-sm text-slate-500 font-sans hidden"
@@ -92,9 +90,9 @@ export function Footer() {
       <div>© {new Date().getFullYear()} تكفل — جميع الحقوق محفوظة. نموذج أولي للعرض.</div>
     </footer>
   );
-}
+});
 
-export function PageShell({ children }: { children: React.ReactNode }) {
+export const PageShell = memo(function PageShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-white">
       <Navbar />
@@ -102,4 +100,4 @@ export function PageShell({ children }: { children: React.ReactNode }) {
       <Footer />
     </div>
   );
-}
+});

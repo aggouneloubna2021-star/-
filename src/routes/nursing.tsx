@@ -22,7 +22,8 @@ import {
   MapPin,
   Clock,
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, memo, useCallback } from "react";
+import { getLoggedInBeneficiaryName } from "@/lib/user-session";
 
 export const Route = createFileRoute("/nursing")({
   head: () => ({ meta: [{ title: "خدمات التمريض والمرافقة — تكفل" }] }),
@@ -96,19 +97,222 @@ interface Caregiver {
   avatarBg: string;
 }
 
+interface PatientFormDraft {
+  patientName: string;
+  patientAge: string;
+  requestReason: string;
+  allergies: string;
+  notes: string;
+}
+
+const PatientNursingDetailsForm = memo(function PatientNursingDetailsForm({
+  initialDraft,
+  autoBeneficiaryName,
+  onSyncDraft,
+  onContinue,
+  onBack,
+}: {
+  initialDraft: PatientFormDraft;
+  autoBeneficiaryName: string;
+  onSyncDraft: (draft: PatientFormDraft) => void;
+  onContinue: (draft: PatientFormDraft) => void;
+  onBack: (draft: PatientFormDraft) => void;
+}) {
+  const [patientName, setPatientName] = useState(initialDraft.patientName);
+  const [patientAge, setPatientAge] = useState(initialDraft.patientAge);
+  const [requestReason, setRequestReason] = useState(initialDraft.requestReason);
+  const [allergies, setAllergies] = useState(initialDraft.allergies);
+  const [notes, setNotes] = useState(initialDraft.notes);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const isAutoFetched = Boolean(autoBeneficiaryName);
+
+  useEffect(() => {
+    if (autoBeneficiaryName) {
+      setPatientName(autoBeneficiaryName);
+    }
+  }, [autoBeneficiaryName]);
+
+  const latestDraftRef = useRef<PatientFormDraft>({
+    patientName,
+    patientAge,
+    requestReason,
+    allergies,
+    notes,
+  });
+  latestDraftRef.current = { patientName, patientAge, requestReason, allergies, notes };
+
+  // Debounced sync to parent/localStorage so typing never blocks the main thread
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      onSyncDraft({ patientName, patientAge, requestReason, allergies, notes });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [patientName, patientAge, requestReason, allergies, notes, onSyncDraft]);
+
+  return (
+    <div className="text-right py-4 animate-in fade-in duration-300" id="patient-data-section">
+      <div className="mb-6 pb-4">
+        <h3 className="text-xl md:text-2xl font-bold text-gray-950 mb-1">معلومات المريض</h3>
+        <p className="text-sm text-gray-500 font-medium">
+          هذه البيانات تساعد مقدم الخدمة على فهم حالتك
+        </p>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-md p-6 border border-gray-100 space-y-6 text-right">
+        {validationError && (
+          <div className="bg-red-50 text-red-600 p-4 rounded-xl text-sm font-semibold text-right border border-red-100 flex items-center gap-2">
+            <AlertCircle className="w-5 h-5 shrink-0" />
+            <span>{validationError}</span>
+          </div>
+        )}
+
+        {/* اسم المريض */}
+        <div className="space-y-1.5 text-right">
+          <div className="flex items-center justify-between">
+            <label className="block text-sm font-bold text-gray-800">
+              اسم المريض <span className="text-red-500">*</span>
+            </label>
+            {isAutoFetched && (
+              <span className="text-[10px] bg-sky-50 text-[#0284C7] font-black px-2 py-0.5 rounded-md">
+                ✓ تم جلب الاسم تلقائياً من حسابك
+              </span>
+            )}
+          </div>
+          <div className="relative">
+            <input
+              type="text"
+              required
+              readOnly={isAutoFetched}
+              value={patientName}
+              onChange={isAutoFetched ? undefined : (e) => setPatientName(e.target.value)}
+              placeholder="الاسم الكامل للمريض"
+              className={
+                isAutoFetched
+                  ? "w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 bg-slate-100/80 text-right font-extrabold text-gray-500 transition-colors cursor-not-allowed select-none"
+                  : "w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50"
+              }
+            />
+            <User className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* العمر */}
+        <div className="space-y-1.5 text-right">
+          <label className="block text-sm font-bold text-gray-800">
+            العمر <span className="text-red-500">*</span>
+          </label>
+          <div className="relative">
+            <input
+              type="text"
+              required
+              value={patientAge}
+              onChange={(e) => setPatientAge(e.target.value)}
+              placeholder="عمر المريض"
+              className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50"
+            />
+            <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* سبب الطلب */}
+        <div className="space-y-1.5 text-right">
+          <label className="block text-sm font-bold text-gray-800">
+            سبب الطلب <span className="text-red-500">*</span>
+          </label>
+          <div className="relative">
+            <textarea
+              required
+              rows={3}
+              value={requestReason}
+              onChange={(e) => setRequestReason(e.target.value)}
+              placeholder="مثلاً: حقن أنسولين، مرافقة لمستشفى..."
+              className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50 resize-y"
+            />
+            <FileText className="absolute right-3.5 top-3.5 text-gray-400 w-5 h-5 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* هل توجد حساسية */}
+        <div className="space-y-1.5 text-right">
+          <label className="block text-sm font-bold text-gray-800">
+            هل توجد حساسية؟ <span className="text-gray-400 font-normal">(اختياري)</span>
+          </label>
+          <div className="relative">
+            <input
+              type="text"
+              value={allergies}
+              onChange={(e) => setAllergies(e.target.value)}
+              placeholder="مثلاً: حساسية بنسلين، لا يوجد..."
+              className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50"
+            />
+            <AlertCircle className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* ملاحظات مهمة */}
+        <div className="space-y-1.5 text-right">
+          <label className="block text-sm font-bold text-gray-800">
+            ملاحظات مهمة <span className="text-gray-400 font-normal">(اختياري)</span>
+          </label>
+          <div className="relative">
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="أي ملاحظات تريد إخبار مقدم الخدمة بها..."
+              className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50 resize-y"
+            />
+            <MessageSquare className="absolute right-3.5 top-3.5 text-gray-400 w-5 h-5 pointer-events-none" />
+          </div>
+        </div>
+
+        {/* أزرار الانتقال والعودة */}
+        <div className="flex flex-col sm:flex-row gap-4 pt-4">
+          <button
+            type="button"
+            onClick={() => {
+              if (!patientName.trim() || !patientAge.trim() || !requestReason.trim()) {
+                setValidationError("يرجى ملء جميع الحقول المطلوبة (*)");
+                return;
+              }
+              setValidationError(null);
+              onContinue(latestDraftRef.current);
+            }}
+            className="w-full sm:flex-[2] py-4 px-6 font-bold text-white rounded-xl bg-[#0284C7] hover:bg-sky-700 transition duration-200 shadow-md flex items-center justify-center gap-2 cursor-pointer"
+          >
+            متابعة إلى اختيار مقدم الخدمة
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setValidationError(null);
+              onBack(latestDraftRef.current);
+            }}
+            className="w-full sm:flex-1 py-4 px-6 font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition duration-200 cursor-pointer text-center"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
   const [selectedService, setSelectedService] = useState<string | null>(null);
   const [locationType, setLocationType] = useState<"home" | "out" | null>(null);
   const [submitted, setSubmitted] = useState<boolean>(false);
 
   // Patient and request form states
-  const [patientName, setPatientName] = useState<string>("أحمد علي");
+  const [autoBeneficiaryName, setAutoBeneficiaryName] = useState<string>("");
+  const [patientName, setPatientName] = useState<string>("");
   const [patientAge, setPatientAge] = useState<string>("");
   const [requestReason, setRequestReason] = useState<string>("");
   const [allergies, setAllergies] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [formSubmitted, setFormSubmitted] = useState<boolean>(false);
-  const [validationError, setValidationError] = useState<string | null>(null);
 
   // Caregiver selection states
   const [sortBy, setSortBy] = useState<"distance" | "rating">("distance");
@@ -129,13 +333,22 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
         "أحمد جلابي";
       setSpecialistName(stored);
 
+      const accountName = getLoggedInBeneficiaryName();
+      setAutoBeneficiaryName(accountName);
+
       const reqStored = localStorage.getItem("activeNursingRequest");
       if (reqStored) {
         const parsed = JSON.parse(reqStored);
         if (parsed.selectedService !== undefined) setSelectedService(parsed.selectedService);
         if (parsed.locationType !== undefined) setLocationType(parsed.locationType);
         if (parsed.submitted !== undefined) setSubmitted(parsed.submitted);
-        if (parsed.patientName !== undefined) setPatientName(parsed.patientName);
+        if (accountName) {
+          setPatientName(accountName);
+        } else if (parsed.patientName && parsed.patientName !== "أحمد علي") {
+          setPatientName(parsed.patientName);
+        } else {
+          setPatientName("");
+        }
         if (parsed.patientAge !== undefined) setPatientAge(parsed.patientAge);
         if (parsed.requestReason !== undefined) setRequestReason(parsed.requestReason);
         if (parsed.allergies !== undefined) setAllergies(parsed.allergies);
@@ -147,11 +360,7 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
         if (parsed.currentBookingId !== undefined) setCurrentBookingId(parsed.currentBookingId);
         if (parsed.bookingStatus !== undefined) setBookingStatus(parsed.bookingStatus);
       } else {
-        const profile = localStorage.getItem("patientProfile");
-        if (profile) {
-          const parsed = JSON.parse(profile);
-          if (parsed.name) setPatientName(parsed.name);
-        }
+        setPatientName(accountName);
       }
     } catch (e) {
       console.error(e);
@@ -162,27 +371,30 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
   const allServices = [...homeNursingServices, ...accompanimentServices];
   const activeServiceObj = allServices.find((s) => s.id === selectedService);
 
-  // Sync state to localStorage
+  // Sync state to localStorage (debounced so typing never stalls)
   useEffect(() => {
     if (!isLoaded) return;
     if (selectedService !== null || orderConfirmed) {
-      const requestData = {
-        selectedService,
-        locationType,
-        submitted,
-        patientName,
-        patientAge,
-        requestReason,
-        allergies,
-        notes,
-        formSubmitted,
-        selectedProvider,
-        orderConfirmed,
-        activeStep,
-        currentBookingId,
-        bookingStatus,
-      };
-      localStorage.setItem("activeNursingRequest", JSON.stringify(requestData));
+      const timer = setTimeout(() => {
+        const requestData = {
+          selectedService,
+          locationType,
+          submitted,
+          patientName,
+          patientAge,
+          requestReason,
+          allergies,
+          notes,
+          formSubmitted,
+          selectedProvider,
+          orderConfirmed,
+          activeStep,
+          currentBookingId,
+          bookingStatus,
+        };
+        localStorage.setItem("activeNursingRequest", JSON.stringify(requestData));
+      }, 250);
+      return () => clearTimeout(timer);
     } else {
       localStorage.removeItem("activeNursingRequest");
     }
@@ -204,6 +416,32 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
     bookingStatus,
   ]);
 
+  const handleSyncDraft = useCallback((draft: PatientFormDraft) => {
+    setPatientName(draft.patientName);
+    setPatientAge(draft.patientAge);
+    setRequestReason(draft.requestReason);
+    setAllergies(draft.allergies);
+    setNotes(draft.notes);
+  }, []);
+
+  const handlePatientFormContinue = useCallback((draft: PatientFormDraft) => {
+    setPatientName(draft.patientName);
+    setPatientAge(draft.patientAge);
+    setRequestReason(draft.requestReason);
+    setAllergies(draft.allergies);
+    setNotes(draft.notes);
+    setFormSubmitted(true);
+  }, []);
+
+  const handlePatientFormBack = useCallback((draft: PatientFormDraft) => {
+    setPatientName(draft.patientName);
+    setPatientAge(draft.patientAge);
+    setRequestReason(draft.requestReason);
+    setAllergies(draft.allergies);
+    setNotes(draft.notes);
+    setSubmitted(false);
+  }, []);
+
   // Monitor status of the current nursing request in allBookings
   useEffect(() => {
     if (!currentBookingId) return;
@@ -218,7 +456,7 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
               (b: any) => String(b.bookingId || b.id) === String(currentBookingId),
             );
             if (match) {
-              setBookingStatus(match.status);
+              setBookingStatus((prev) => (prev === match.status ? prev : match.status));
               // If approved, step becomes accepted
               if (match.status === "accepted") {
                 setActiveStep((prev) => (prev < 2 ? 2 : prev));
@@ -241,7 +479,6 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
     setLocationType(null); // Reset choice on new service selection
     setSubmitted(false);
     setFormSubmitted(false);
-    setValidationError(null);
     setSelectedProvider(null);
     setOrderConfirmed(false);
     setShowMap(false);
@@ -461,150 +698,19 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
               </>
             ) : !formSubmitted ? (
               /* قسم بيانات الحالة والطلب */
-              <div
-                className="text-right py-4 animate-in fade-in duration-300"
-                id="patient-data-section"
-              >
-                <div className="mb-6 pb-4">
-                  <h3 className="text-xl md:text-2xl font-bold text-gray-950 mb-1">
-                    معلومات المريض
-                  </h3>
-                  <p className="text-sm text-gray-500 font-medium">
-                    هذه البيانات تساعد مقدم الخدمة على فهم حالتك
-                  </p>
-                </div>
-
-                <div className="bg-white rounded-2xl shadow-md p-6 border border-gray-100 space-y-6 text-right">
-                  {validationError && (
-                    <div className="bg-red-50 text-red-600 p-4 rounded-xl text-sm font-semibold text-right border border-red-100 flex items-center gap-2">
-                      <AlertCircle className="w-5 h-5 shrink-0" />
-                      <span>{validationError}</span>
-                    </div>
-                  )}
-
-                  {/* اسم المريض */}
-                  <div className="space-y-1.5 text-right">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-sm font-bold text-gray-800">
-                        اسم المريض <span className="text-red-500">*</span>
-                      </label>
-                      <span className="text-[10px] bg-sky-50 text-[#0284C7] font-black px-2 py-0.5 rounded-md">
-                        ✓ تم جلب الاسم تلقائياً من حسابك
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        readOnly
-                        value={patientName}
-                        placeholder="الاسم الكامل للمريض"
-                        className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 bg-slate-100/80 text-right font-extrabold text-gray-500 transition-colors cursor-not-allowed select-none"
-                      />
-                      <User className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  {/* العمر */}
-                  <div className="space-y-1.5 text-right">
-                    <label className="block text-sm font-bold text-gray-800">
-                      العمر <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        value={patientAge}
-                        onChange={(e) => setPatientAge(e.target.value)}
-                        placeholder="عمر المريض"
-                        className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50"
-                      />
-                      <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  {/* سبب الطلب */}
-                  <div className="space-y-1.5 text-right">
-                    <label className="block text-sm font-bold text-gray-800">
-                      سبب الطلب <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <textarea
-                        required
-                        rows={3}
-                        value={requestReason}
-                        onChange={(e) => setRequestReason(e.target.value)}
-                        placeholder="مثلاً: حقن أنسولين، مرافقة لمستشفى..."
-                        className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50 resize-y"
-                      />
-                      <FileText className="absolute right-3.5 top-3.5 text-gray-400 w-5 h-5 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  {/* هل توجد حساسية */}
-                  <div className="space-y-1.5 text-right">
-                    <label className="block text-sm font-bold text-gray-800">
-                      هل توجد حساسية؟ <span className="text-gray-400 font-normal">(اختياري)</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={allergies}
-                        onChange={(e) => setAllergies(e.target.value)}
-                        placeholder="مثلاً: حساسية بنسلين، لا يوجد..."
-                        className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50"
-                      />
-                      <AlertCircle className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  {/* ملاحظات مهمة */}
-                  <div className="space-y-1.5 text-right">
-                    <label className="block text-sm font-bold text-gray-800">
-                      ملاحظات مهمة <span className="text-gray-400 font-normal">(اختياري)</span>
-                    </label>
-                    <div className="relative">
-                      <textarea
-                        rows={2}
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder="أي ملاحظات تريد إخبار مقدم الخدمة بها..."
-                        className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 focus:outline-none focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] text-right font-medium text-gray-900 transition-colors bg-slate-50/50 resize-y"
-                      />
-                      <MessageSquare className="absolute right-3.5 top-3.5 text-gray-400 w-5 h-5 pointer-events-none" />
-                    </div>
-                  </div>
-
-                  {/* أزرار الانتقال والعودة */}
-                  <div className="flex flex-col sm:flex-row gap-4 pt-4">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!patientName.trim() || !patientAge.trim() || !requestReason.trim()) {
-                          setValidationError("يرجى ملء جميع الحقول المطلوبة (*)");
-                          return;
-                        }
-                        setValidationError(null);
-                        setFormSubmitted(true);
-                      }}
-                      className="w-full sm:flex-[2] py-4 px-6 font-bold text-white rounded-xl bg-[#0284C7] hover:bg-sky-700 transition duration-200 shadow-md flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      متابعة إلى اختيار مقدم الخدمة
-                      <ArrowLeft className="w-5 h-5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubmitted(false);
-                        setValidationError(null);
-                      }}
-                      className="w-full sm:flex-1 py-4 px-6 font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition duration-200 cursor-pointer text-center"
-                    >
-                      رجوع
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <PatientNursingDetailsForm
+                initialDraft={{
+                  patientName,
+                  patientAge,
+                  requestReason,
+                  allergies,
+                  notes,
+                }}
+                autoBeneficiaryName={autoBeneficiaryName}
+                onSyncDraft={handleSyncDraft}
+                onContinue={handlePatientFormContinue}
+                onBack={handlePatientFormBack}
+              />
             ) : (
               (() => {
                 const caregivers = [
@@ -800,7 +906,7 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
                                 bookingId: bookingId,
                                 specialistId: specialistId,
                                 specialistName: provider.name,
-                                patientName: patientName.trim() || "أحمد علي",
+                                patientName: patientName.trim(),
                                 patientId: "patient-101",
                                 status: "pending",
                                 date: dateStr,
@@ -833,7 +939,7 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
                               const newRequest = {
                                 id: bookingId,
                                 bookingId: bookingId,
-                                patientName: patientName.trim() || "أحمد علي",
+                                patientName: patientName.trim(),
                                 patientId: "patient-101",
                                 specialistId: specialistId,
                                 specialistName: provider.name,
@@ -1378,7 +1484,9 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
                             setFormSubmitted(false);
                             setSelectedProvider(null);
                             setOrderConfirmed(false);
-                            setPatientName("");
+                            const nextAccountName = getLoggedInBeneficiaryName();
+                            setAutoBeneficiaryName(nextAccountName);
+                            setPatientName(nextAccountName);
                             setPatientAge("");
                             setRequestReason("");
                             setAllergies("");
@@ -1449,7 +1557,9 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
                             setFormSubmitted(false);
                             setSelectedProvider(null);
                             setOrderConfirmed(false);
-                            setPatientName("");
+                            const nextAccountName = getLoggedInBeneficiaryName();
+                            setAutoBeneficiaryName(nextAccountName);
+                            setPatientName(nextAccountName);
                             setPatientAge("");
                             setRequestReason("");
                             setAllergies("");
@@ -1480,7 +1590,9 @@ export function NursingPage({ isEmbedded = false }: { isEmbedded?: boolean }) {
                             setFormSubmitted(false);
                             setSelectedProvider(null);
                             setOrderConfirmed(false);
-                            setPatientName("");
+                            const nextAccountName = getLoggedInBeneficiaryName();
+                            setAutoBeneficiaryName(nextAccountName);
+                            setPatientName(nextAccountName);
                             setPatientAge("");
                             setRequestReason("");
                             setAllergies("");

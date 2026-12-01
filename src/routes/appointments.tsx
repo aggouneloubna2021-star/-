@@ -1,8 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { PageShell } from "@/components/layout/Navbar";
 import { LOCAL_SPECIALISTS, getSpecialistServices } from "./search";
-import { Calendar, Clock, Phone, Check, ArrowRight, User } from "lucide-react";
-import { useState, useEffect, useMemo } from "react";
+import { Calendar, Clock, Phone, ArrowRight, User } from "lucide-react";
+import { useState, useEffect, useMemo, useRef, memo, useCallback } from "react";
+import {
+  BeneficiaryType,
+  ChildProfile,
+  getChildProfilesForGuardian,
+  getLoggedInBeneficiaryAccount,
+  upsertChildProfile,
+  validateMinorChildAge,
+} from "@/lib/user-session";
 
 export const Route = createFileRoute("/appointments")({
   validateSearch: (search: Record<string, unknown>) => {
@@ -15,163 +23,232 @@ export const Route = createFileRoute("/appointments")({
   component: AppointmentsPage,
 });
 
-const slots = ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00"];
-const days = Array.from({ length: 7 }, (_, i) => {
-  const d = new Date();
-  d.setDate(d.getDate() + i);
-  return d;
-});
+const DEFAULT_BOOKING_DAYS = [
+  "اليوم - 27 جوان",
+  "غداً - 28 جوان",
+  "الإثنين - 29 جوان",
+  "الثلاثاء - 30 جوان",
+  "الأربعاء - 01 جويلية",
+  "الخميس - 02 جويلية",
+  "الجمعة - 03 جويلية",
+];
 
-function AppointmentsPage() {
-  const { specialistId, serviceName } = Route.useSearch();
-  const navigate = useNavigate();
+const DEFAULT_BOOKING_TIMES = [
+  "10:00 صباحاً",
+  "10:30 صباحاً",
+  "11:00 صباحاً",
+  "11:30 صباحاً",
+  "02:00 بعد الظهر",
+  "02:30 بعد الظهر",
+  "03:00 بعد الظهر",
+  "03:30 بعد الظهر",
+  "04:00 بعد الظهر",
+];
 
-  // Find selected specialist or default to the first one in the list
-  const currentSpecialist =
-    LOCAL_SPECIALISTS.find((s) => s.id === specialistId) || LOCAL_SPECIALISTS[0];
+interface BookingItem {
+  specialistId?: number | string;
+  specialistName?: string;
+  status?: string;
+  selectedDate?: string;
+  date?: string;
+  selectedTime?: string;
+  time?: string;
+}
 
-  const [day, setDay] = useState(0);
-  const [slot, setSlot] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
-  const [patientNameInput, setPatientNameInput] = useState("أحمد علي");
-  const [notesInput, setNotesInput] = useState("");
-  const [selectedService, setSelectedService] = useState("");
-  const [visitTypeInput, setVisitTypeInput] = useState<"home" | "out">("home");
+function getAppointmentsBookedSet(specialistId: number, specialistName: string): Set<string> {
+  const booked = new Set<string>();
+  if (typeof window === "undefined") return booked;
 
-  useEffect(() => {
-    if (currentSpecialist) {
-      if (serviceName) {
-        setSelectedService(serviceName);
-      } else {
-        const services = getSpecialistServices(currentSpecialist.id, currentSpecialist.service);
-        setSelectedService(services[0]?.name || currentSpecialist.specialty || "تمريض ومرافقة");
-      }
-    }
-  }, [currentSpecialist, serviceName]);
-
-  // Dynamic schedule loading
-  const specialistSchedule = (() => {
+  const collect = (raw: string | null) => {
+    if (!raw) return;
     try {
-      const stored = localStorage.getItem(`takafol_specialist_schedule_${currentSpecialist.id}`);
-      if (stored) {
-        return JSON.parse(stored);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return null;
-  })();
-
-  const bookingDaysList = specialistSchedule?.days || [
-    "اليوم - 27 جوان",
-    "غداً - 28 جوان",
-    "الإثنين - 29 جوان",
-    "الثلاثاء - 30 جوان",
-    "الأربعاء - 01 جويلية",
-    "الخميس - 02 جويلية",
-    "الجمعة - 03 جويلية",
-  ];
-
-  const bookingTimesList = specialistSchedule?.times || [
-    "10:00 صباحاً",
-    "10:30 صباحاً",
-    "11:00 صباحاً",
-    "11:30 صباحاً",
-    "02:00 بعد الظهر",
-    "02:30 بعد الظهر",
-    "03:00 بعد الظهر",
-    "03:30 بعد الظهر",
-    "04:00 بعد الظهر",
-  ];
-
-  interface BookingItem {
-    specialistId?: number | string;
-    specialistName?: string;
-    status?: string;
-    selectedDate?: string;
-    date?: string;
-    selectedTime?: string;
-    time?: string;
-  }
-
-  const isSlotBooked = (dateStr: string, timeStr: string) => {
-    try {
-      const allB = localStorage.getItem("allBookings");
-      const takaB = localStorage.getItem("takafol_requests");
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const listToCheck: any[] = [];
-      if (allB) {
-        try {
-          const parsed = JSON.parse(allB);
-          if (Array.isArray(parsed)) listToCheck.push(...parsed);
-        } catch (e) {
-          console.warn(e);
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      for (const b of parsed as BookingItem[]) {
+        const matchSpecialist =
+          String(b.specialistId) === String(specialistId) || b.specialistName === specialistName;
+        if (!matchSpecialist) continue;
+        const isActive =
+          b.status !== "rejected" &&
+          b.status !== "canceled" &&
+          b.status !== "إلغاء" &&
+          b.status !== "ملغي";
+        if (!isActive) continue;
+        const bDate = b.selectedDate || b.date;
+        const bTime = b.selectedTime || b.time;
+        if (bDate && bTime) {
+          booked.add(`${bDate}__${bTime}`);
         }
       }
-      if (takaB) {
-        try {
-          const parsed = JSON.parse(takaB);
-          if (Array.isArray(parsed)) listToCheck.push(...parsed);
-        } catch (e) {
-          console.warn(e);
-        }
-      }
-
-      if (listToCheck.length > 0) {
-        return listToCheck.some((b: BookingItem) => {
-          const matchSpecialist =
-            String(b.specialistId) === String(currentSpecialist.id) ||
-            b.specialistName === currentSpecialist.name;
-          if (!matchSpecialist) return false;
-          const isActive =
-            b.status !== "rejected" &&
-            b.status !== "canceled" &&
-            b.status !== "إلغاء" &&
-            b.status !== "ملغي";
-          if (!isActive) return false;
-
-          const bDate = b.selectedDate || b.date;
-          const bTime = b.selectedTime || b.time;
-          return bDate === dateStr && bTime === timeStr;
-        });
-      }
-    } catch (e) {
-      console.error(e);
+    } catch {
+      // ignore malformed JSON
     }
-    return false;
   };
 
-  const selectedDayStr = bookingDaysList[day] || "";
+  collect(localStorage.getItem("allBookings"));
+  collect(localStorage.getItem("takafol_requests"));
+  return booked;
+}
 
-  const availableSlotsToShow = useMemo(() => {
-    return bookingTimesList.filter((timeStr) => {
-      return !isSlotBooked(selectedDayStr, timeStr);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookingTimesList, selectedDayStr, currentSpecialist.id]);
+const IsolatedBookingTextInput = memo(function IsolatedBookingTextInput({
+  valueRef,
+  placeholder,
+  onClearError,
+  initialValue = "",
+}: {
+  valueRef: React.MutableRefObject<string>;
+  placeholder: string;
+  onClearError: () => void;
+  initialValue?: string;
+}) {
+  const [val, setVal] = useState(initialValue);
 
-  // Automatically pre-select the first available slot when the day or specialist changes
-  useEffect(() => {
-    if (availableSlotsToShow.length > 0) {
-      if (slot === null || !availableSlotsToShow.includes(slot)) {
-        setSlot(availableSlotsToShow[0]);
-      }
-    } else {
-      setSlot(null);
-    }
-  }, [day, currentSpecialist.id, availableSlotsToShow, slot]);
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const next = e.target.value;
+    valueRef.current = next;
+    setVal(next);
+    if (next.trim()) onClearError();
+  };
+
+  return (
+    <input
+      type="text"
+      value={val}
+      onChange={handleChange}
+      placeholder={placeholder}
+      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0284C7] transition-colors"
+    />
+  );
+});
+
+const IsolatedBookingTextarea = memo(function IsolatedBookingTextarea({
+  valueRef,
+  placeholder,
+}: {
+  valueRef: React.MutableRefObject<string>;
+  placeholder: string;
+}) {
+  const [val, setVal] = useState("");
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const next = e.target.value;
+    valueRef.current = next;
+    setVal(next);
+  };
+
+  return (
+    <textarea
+      rows={2}
+      value={val}
+      onChange={handleChange}
+      placeholder={placeholder}
+      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0284C7] transition-colors"
+    />
+  );
+});
+
+interface BookingSummaryAsideProps {
+  currentSpecialist: (typeof LOCAL_SPECIALISTS)[number];
+  selectedDayStr: string;
+  slot: string | null;
+  availableSlotsToShow: string[];
+  selectedService: string;
+  specialistServices: Array<{ name: string; duration: string }>;
+  onNavigateConfirmation: () => void;
+}
+
+const BookingSummaryAside = memo(function BookingSummaryAside({
+  currentSpecialist,
+  selectedDayStr,
+  slot,
+  availableSlotsToShow,
+  selectedService,
+  specialistServices,
+  onNavigateConfirmation,
+}: BookingSummaryAsideProps) {
+  const [visitTypeInput, setVisitTypeInput] = useState<"home" | "out">("home");
+  const [beneficiaryType, setBeneficiaryType] = useState<BeneficiaryType>("adult");
+  const [selectedChildSeed, setSelectedChildSeed] = useState<{
+    key: number;
+    name: string;
+    age: string;
+  }>({ key: 0, name: "", age: "" });
+  const [formError, setFormError] = useState("");
+
+  const beneficiaryAccount = useMemo(() => getLoggedInBeneficiaryAccount(), []);
+  const savedChildProfiles = useMemo(
+    () => getChildProfilesForGuardian(beneficiaryAccount?.email),
+    [beneficiaryAccount?.email],
+  );
+
+  const adultNameRef = useRef("");
+  const childNameRef = useRef("");
+  const childAgeRef = useRef("");
+  const notesRef = useRef("");
+
+  const isCare =
+    currentSpecialist.service === "care" ||
+    currentSpecialist.specialty === "تمريض ومرافقة" ||
+    currentSpecialist.specialty?.includes("تمريض") ||
+    currentSpecialist.specialty?.includes("مرافقة");
+
+  const clearError = useCallback(() => {
+    setFormError((prev) => (prev ? "" : prev));
+  }, []);
+
+  const handleSelectSavedChild = (child: ChildProfile) => {
+    childNameRef.current = child.name;
+    childAgeRef.current = child.age;
+    setSelectedChildSeed((prev) => ({
+      key: prev.key + 1,
+      name: child.name,
+      age: child.age,
+    }));
+    setFormError("");
+  };
 
   const handleBookingConfirm = () => {
+    let finalPatientName = "";
+    let childName: string | undefined;
+    let childAge: string | undefined;
+    let childProfileId: string | undefined;
+
+    if (beneficiaryType === "adult") {
+      const accountAdultName = beneficiaryAccount?.fullName?.trim() || "";
+      finalPatientName = accountAdultName || adultNameRef.current.trim();
+      if (!finalPatientName) {
+        setFormError("يرجى إدخال اسم المستفيد البالغ بالكامل.");
+        return;
+      }
+    } else {
+      const trimmedChildName = childNameRef.current.trim();
+      const trimmedChildAge = childAgeRef.current.trim();
+      if (!trimmedChildName) {
+        setFormError("يرجى إدخال اسم الطفل بالكامل.");
+        return;
+      }
+      const ageError = validateMinorChildAge(trimmedChildAge);
+      if (ageError) {
+        setFormError(ageError);
+        return;
+      }
+      const savedChild = upsertChildProfile({
+        name: trimmedChildName,
+        age: trimmedChildAge,
+        guardianEmail: beneficiaryAccount?.email,
+        guardianName: beneficiaryAccount?.fullName,
+      });
+      finalPatientName = trimmedChildName;
+      childName = trimmedChildName;
+      childAge = trimmedChildAge;
+      childProfileId = savedChild.id;
+    }
+    setFormError("");
+
     localStorage.setItem("currentSpecialistName", currentSpecialist.name);
     const bookingId = Date.now();
     const dateStr = selectedDayStr;
     const timeStr = slot || availableSlotsToShow[0] || "10:00 صباحاً";
-
-    const isCare =
-      currentSpecialist.service === "care" ||
-      currentSpecialist.specialty === "تمريض ومرافقة" ||
-      currentSpecialist.specialty?.includes("تمريض") ||
-      currentSpecialist.specialty?.includes("مرافقة");
 
     const finalIsHomeVisit = isCare ? visitTypeInput === "home" : false;
     const visitTypeStr = isCare
@@ -180,10 +257,7 @@ function AppointmentsPage() {
         : "زيارة خارج المنزل 🏥"
       : "حضور بالعيادة 🏥";
 
-    const finalService =
-      selectedService ||
-      getSpecialistServices(currentSpecialist.id, currentSpecialist.service)[0]?.name ||
-      "جلسة علاج نطق";
+    const finalService = selectedService || specialistServices[0]?.name || "جلسة علاج نطق";
 
     const serviceCategoryMap: Record<string, string> = {
       speech: "speech",
@@ -191,13 +265,27 @@ function AppointmentsPage() {
       care: "nursing",
     };
     const serviceCategory = serviceCategoryMap[currentSpecialist.service] || "speech";
+    const trimmedNotes = notesRef.current.trim() || undefined;
+    const accountEmail = beneficiaryAccount?.email || undefined;
+    const guardianName =
+      beneficiaryType === "child" ? beneficiaryAccount?.fullName || undefined : undefined;
+    const guardianEmail =
+      beneficiaryType === "child" ? beneficiaryAccount?.email || undefined : undefined;
 
     const newBooking = {
       bookingId: bookingId,
       specialistId: currentSpecialist.id,
       specialistName: currentSpecialist.name,
-      patientName: patientNameInput.trim() || "أحمد علي",
+      patientName: finalPatientName,
       patientId: "patient-101",
+      beneficiaryType: beneficiaryType,
+      patientAge: childAge,
+      childName: childName,
+      childAge: childAge,
+      childProfileId: childProfileId,
+      accountEmail: accountEmail,
+      guardianEmail: guardianEmail,
+      guardianName: guardianName,
       status: "pending",
       date: dateStr,
       time: timeStr,
@@ -208,7 +296,7 @@ function AppointmentsPage() {
       specialty: currentSpecialist.specialty || "تمريض ومرافقة",
       isHomeVisit: finalIsHomeVisit,
       visitType: visitTypeStr,
-      notes: notesInput.trim() || undefined,
+      notes: trimmedNotes,
       serviceCategory: serviceCategory,
     };
 
@@ -224,8 +312,16 @@ function AppointmentsPage() {
     const newRequest = {
       id: bookingId,
       bookingId: bookingId,
-      patientName: patientNameInput.trim() || "أحمد علي",
+      patientName: finalPatientName,
       patientId: "patient-101",
+      beneficiaryType: beneficiaryType,
+      patientAge: childAge,
+      childName: childName,
+      childAge: childAge,
+      childProfileId: childProfileId,
+      accountEmail: accountEmail,
+      guardianEmail: guardianEmail,
+      guardianName: guardianName,
       specialistId: currentSpecialist.id,
       specialistName: currentSpecialist.name,
       serviceType: finalService,
@@ -239,7 +335,7 @@ function AppointmentsPage() {
       timestamp: bookingId,
       isHomeVisit: finalIsHomeVisit,
       visitType: visitTypeStr,
-      notes: notesInput.trim() || undefined,
+      notes: trimmedNotes,
       serviceCategory: serviceCategory,
     };
 
@@ -277,8 +373,293 @@ function AppointmentsPage() {
       console.error("Failed to save patientNotifications", e);
     }
 
-    navigate({ to: "/booking-confirmation" });
+    onNavigateConfirmation();
   };
+
+  return (
+    <aside className="space-y-4">
+      <div className="rounded-3xl bg-slate-50 border border-slate-100 p-6 shadow-sm">
+        <h4 className="font-extrabold text-slate-800 text-lg">ملخص حجز الجلسة</h4>
+        <div className="mt-4 space-y-3.5 text-sm text-slate-600 border-t border-b border-slate-100 py-4">
+          <div className="flex justify-between">
+            <span className="font-medium">المختص:</span>
+            <span className="font-extrabold text-slate-800">{currentSpecialist.name}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="font-medium">التاريخ:</span>
+            <span className="font-bold text-slate-800">{selectedDayStr}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="font-medium">الساعة:</span>
+            <span className="font-bold text-slate-800">{slot ?? "لم يتم تحديد توقيت بعد"}</span>
+          </div>
+        </div>
+
+        {/* Visit Type selection for care/nursing */}
+        {isCare && (
+          <div className="mt-4 space-y-1.5 text-right">
+            <label className="block text-xs font-bold text-slate-700">
+              {"نوع الزيارة المطلوب:"}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setVisitTypeInput("home")}
+                className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  visitTypeInput === "home"
+                    ? "bg-[#0284C7] text-white border-[#0284C7]"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <span>🏠</span>
+                <span>زيارة منزلية</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisitTypeInput("out")}
+                className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  visitTypeInput === "out"
+                    ? "bg-[#0284C7] text-white border-[#0284C7]"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <span>🏥</span>
+                <span>زيارة خارج المنزل</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Beneficiary selection ("لمن تُطلب الخدمة؟") */}
+        <div className="mt-4 space-y-2 text-right">
+          <label className="block text-xs font-bold text-slate-700">لمن تُطلب الخدمة؟</label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setBeneficiaryType("adult");
+                setFormError("");
+              }}
+              className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                beneficiaryType === "adult"
+                  ? "bg-[#0284C7] text-white border-[#0284C7]"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              <span>👨</span>
+              <span>أنا (بالغ)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBeneficiaryType("child");
+                setFormError("");
+              }}
+              className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                beneficiaryType === "child"
+                  ? "bg-[#0284C7] text-white border-[#0284C7]"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              <span>🧒</span>
+              <span>طفلي (قاصر)</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Conditional Adult or Child fields */}
+        {beneficiaryType === "adult" ? (
+          <div className="mt-4 space-y-1.5 text-right">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-slate-700">اسم المستفيد البالغ:</label>
+              {beneficiaryAccount?.fullName && (
+                <span className="text-[10px] bg-sky-50 text-[#0284C7] font-black px-2 py-0.5 rounded-md">
+                  ✓ مرتبط بحسابك
+                </span>
+              )}
+            </div>
+            {beneficiaryAccount?.fullName ? (
+              <input
+                type="text"
+                readOnly
+                value={beneficiaryAccount.fullName}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100/80 text-xs font-extrabold text-slate-600 cursor-not-allowed select-none"
+              />
+            ) : (
+              <IsolatedBookingTextInput
+                valueRef={adultNameRef}
+                placeholder="أدخل اسم المريض بالكامل"
+                onClearError={clearError}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3 rounded-xl bg-white border border-slate-200 p-3 text-right">
+            {savedChildProfiles.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-bold text-slate-500">
+                  ملفات الأطفال المسجلة:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {savedChildProfiles.map((child) => (
+                    <button
+                      key={child.id}
+                      type="button"
+                      onClick={() => handleSelectSavedChild(child)}
+                      className="px-2 py-1 rounded-lg border border-sky-200 bg-sky-50/50 hover:bg-sky-50 text-[11px] font-bold text-[#0284C7] cursor-pointer transition-colors"
+                    >
+                      {child.name} ({child.age})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">اسم الطفل:</label>
+              <IsolatedBookingTextInput
+                key={`child-name-${selectedChildSeed.key}`}
+                initialValue={selectedChildSeed.name}
+                valueRef={childNameRef}
+                placeholder="أدخل اسم الطفل بالكامل"
+                onClearError={clearError}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">عمر الطفل:</label>
+              <IsolatedBookingTextInput
+                key={`child-age-${selectedChildSeed.key}`}
+                initialValue={selectedChildSeed.age}
+                valueRef={childAgeRef}
+                placeholder="مثال: 7 سنوات"
+                onClearError={clearError}
+              />
+            </div>
+
+            <p className="text-[11px] text-slate-500 font-semibold">
+              {beneficiaryAccount?.fullName
+                ? `سيُربط الحجز بملف الطفل تحت حساب الولي (${beneficiaryAccount.fullName}).`
+                : "سيُربط الحجز بملف الطفل تحت حساب الولي."}
+            </p>
+          </div>
+        )}
+
+        {/* Notes input field */}
+        <div className="mt-4 space-y-1.5 text-right">
+          <label className="block text-xs font-bold text-slate-700">الملاحظات (إن وجدت):</label>
+          <IsolatedBookingTextarea
+            valueRef={notesRef}
+            placeholder="اكتب أي ملاحظات أو تعليمات إضافية هنا..."
+          />
+        </div>
+
+        {formError && (
+          <div className="mt-3 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold text-center">
+            {formError}
+          </div>
+        )}
+
+        <button
+          disabled={!slot}
+          onClick={handleBookingConfirm}
+          className="mt-6 h-12 w-full rounded-2xl bg-[#0284C7] hover:bg-[#0274b0] text-base font-bold text-white transition disabled:opacity-50 disabled:cursor-not-allowed shadow-md cursor-pointer"
+        >
+          تأكيد الحجز
+        </button>
+      </div>
+
+      <a
+        href="tel:#"
+        className="flex items-center justify-center gap-2 rounded-2xl border border-slate-100 bg-white p-4 text-sm font-bold text-slate-700 hover:bg-slate-50 transition shadow-sm"
+      >
+        <Phone className="h-4 w-4 text-[#0284C7]" />
+        <span>هل تحتاج مساعدة؟ اتصل بنا</span>
+      </a>
+    </aside>
+  );
+});
+
+function AppointmentsPage() {
+  const { specialistId, serviceName } = Route.useSearch();
+  const navigate = useNavigate();
+
+  // Find selected specialist or default to the first one in the list
+  const currentSpecialist = useMemo(
+    () => LOCAL_SPECIALISTS.find((s) => s.id === specialistId) || LOCAL_SPECIALISTS[0],
+    [specialistId],
+  );
+
+  const specialistServices = useMemo(
+    () => getSpecialistServices(currentSpecialist.id, currentSpecialist.service),
+    [currentSpecialist.id, currentSpecialist.service],
+  );
+
+  const [day, setDay] = useState(0);
+  const [slot, setSlot] = useState<string | null>(null);
+  const [selectedService, setSelectedService] = useState("");
+
+  useEffect(() => {
+    if (serviceName) {
+      setSelectedService(serviceName);
+    } else {
+      setSelectedService(
+        specialistServices[0]?.name || currentSpecialist.specialty || "تمريض ومرافقة",
+      );
+    }
+  }, [specialistServices, currentSpecialist.specialty, serviceName]);
+
+  // Dynamic schedule loading (memoized so localStorage isn't parsed on every render)
+  const specialistSchedule = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const stored = localStorage.getItem(`takafol_specialist_schedule_${currentSpecialist.id}`);
+      if (stored) {
+        return JSON.parse(stored) as { days?: string[]; times?: string[] };
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return null;
+  }, [currentSpecialist.id]);
+
+  const bookingDaysList = useMemo(
+    () => specialistSchedule?.days || DEFAULT_BOOKING_DAYS,
+    [specialistSchedule],
+  );
+
+  const bookingTimesList = useMemo(
+    () => specialistSchedule?.times || DEFAULT_BOOKING_TIMES,
+    [specialistSchedule],
+  );
+
+  const bookedSlotsSet = useMemo(
+    () => getAppointmentsBookedSet(currentSpecialist.id, currentSpecialist.name),
+    [currentSpecialist.id, currentSpecialist.name],
+  );
+
+  const selectedDayStr = bookingDaysList[day] || "";
+
+  const availableSlotsToShow = useMemo(() => {
+    return bookingTimesList.filter(
+      (timeStr) => !bookedSlotsSet.has(`${selectedDayStr}__${timeStr}`),
+    );
+  }, [bookingTimesList, bookedSlotsSet, selectedDayStr]);
+
+  // Automatically pre-select the first available slot when the day or specialist changes
+  useEffect(() => {
+    if (availableSlotsToShow.length > 0) {
+      if (slot === null || !availableSlotsToShow.includes(slot)) {
+        setSlot(availableSlotsToShow[0]);
+      }
+    } else if (slot !== null) {
+      setSlot(null);
+    }
+  }, [day, currentSpecialist.id, availableSlotsToShow, slot]);
+
+  const handleNavigateConfirmation = useCallback(() => {
+    navigate({ to: "/booking-confirmation" });
+  }, [navigate]);
 
   return (
     <PageShell>
@@ -332,18 +713,15 @@ function AppointmentsPage() {
                 <select
                   value={selectedService}
                   onChange={(e) => setSelectedService(e.target.value)}
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-white text-sm font-bold focus:outline-none focus:ring-1 focus:ring-[#0284C7] focus:border-transparent transition"
+                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-white text-sm font-bold focus:outline-none focus:ring-1 focus:ring-[#0284C7] focus:border-transparent transition-colors"
                 >
-                  {getSpecialistServices(currentSpecialist.id, currentSpecialist.service).map(
-                    (srv: { name: string; duration: string }) => (
-                      <option key={srv.name} value={srv.name}>
-                        {srv.name} ({srv.duration})
-                      </option>
-                    ),
-                  )}
+                  {specialistServices.map((srv: { name: string; duration: string }) => (
+                    <option key={srv.name} value={srv.name}>
+                      {srv.name} ({srv.duration})
+                    </option>
+                  ))}
                   {/* Fallback option */}
-                  {getSpecialistServices(currentSpecialist.id, currentSpecialist.service).length ===
-                    0 && (
+                  {specialistServices.length === 0 && (
                     <option value={currentSpecialist.specialty}>
                       {currentSpecialist.specialty}
                     </option>
@@ -417,114 +795,15 @@ function AppointmentsPage() {
           </div>
 
           {/* ملخص عملية الحجز */}
-          <aside className="space-y-4">
-            <div className="rounded-3xl bg-slate-50 border border-slate-100 p-6 shadow-sm">
-              <h4 className="font-extrabold text-slate-800 text-lg">ملخص حجز الجلسة</h4>
-              <div className="mt-4 space-y-3.5 text-sm text-slate-600 border-t border-b border-slate-100 py-4">
-                <div className="flex justify-between">
-                  <span className="font-medium">المختص:</span>
-                  <span className="font-extrabold text-slate-800">{currentSpecialist.name}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-medium">التاريخ:</span>
-                  <span className="font-bold text-slate-800">{selectedDayStr}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-medium">الساعة:</span>
-                  <span className="font-bold text-slate-800">
-                    {slot ?? "لم يتم تحديد توقيت بعد"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Visit Type selection for care/nursing */}
-              {(currentSpecialist.service === "care" ||
-                currentSpecialist.specialty === "تمريض ومرافقة" ||
-                currentSpecialist.specialty?.includes("تمريض") ||
-                currentSpecialist.specialty?.includes("مرافقة")) && (
-                <div className="mt-4 space-y-1.5 text-right">
-                  <label className="block text-xs font-bold text-slate-700">
-                    {"نوع الزيارة المطلوب:"}
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setVisitTypeInput("home")}
-                      className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                        visitTypeInput === "home"
-                          ? "bg-[#0284C7] text-white border-[#0284C7]"
-                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span>🏠</span>
-                      <span>زيارة منزلية</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVisitTypeInput("out")}
-                      className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                        visitTypeInput === "out"
-                          ? "bg-[#0284C7] text-white border-[#0284C7]"
-                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span>🏥</span>
-                      <span>زيارة خارج المنزل</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Patient Name input field */}
-              <div className="mt-4 space-y-1.5 text-right">
-                <label className="block text-xs font-bold text-slate-700">اسـم المريـض:</label>
-                <input
-                  type="text"
-                  value={patientNameInput}
-                  onChange={(e) => setPatientNameInput(e.target.value)}
-                  placeholder="أدخل اسم المريض بالكامل"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0284C7]"
-                />
-              </div>
-
-              {/* Notes input field */}
-              <div className="mt-4 space-y-1.5 text-right">
-                <label className="block text-xs font-bold text-slate-700">
-                  الملاحظات (إن وجدت):
-                </label>
-                <textarea
-                  rows={2}
-                  value={notesInput}
-                  onChange={(e) => setNotesInput(e.target.value)}
-                  placeholder="اكتب أي ملاحظات أو تعليمات إضافية هنا..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#0284C7] transition"
-                />
-              </div>
-
-              <button
-                disabled={!slot}
-                onClick={handleBookingConfirm}
-                className="mt-6 h-12 w-full rounded-2xl bg-[#0284C7] hover:bg-[#0274b0] text-base font-bold text-white transition disabled:opacity-50 disabled:cursor-not-allowed shadow-md cursor-pointer"
-              >
-                تأكيد الحجز
-              </button>
-
-              {confirmed && (
-                <div className="mt-4 flex items-center gap-2 rounded-2xl bg-[#DCFCE7] border border-[#BBF7D0] p-3 text-sm font-bold text-[#166534] animate-fade-in">
-                  <Check className="h-4 w-4 text-[#165524] shrink-0" />
-                  <span>تم تأكيد موعدك بنجاح!</span>
-                </div>
-              )}
-            </div>
-
-            <a
-              href="tel:#"
-              className="flex items-center justify-center gap-2 rounded-2xl border border-slate-100 bg-white p-4 text-sm font-bold text-slate-700 hover:bg-slate-50 transition shadow-sm"
-            >
-              <Phone className="h-4 w-4 text-[#0284C7]" />
-              <span>هل تحتاج مساعدة؟ اتصل بنا</span>
-            </a>
-          </aside>
+          <BookingSummaryAside
+            currentSpecialist={currentSpecialist}
+            selectedDayStr={selectedDayStr}
+            slot={slot}
+            availableSlotsToShow={availableSlotsToShow}
+            selectedService={selectedService}
+            specialistServices={specialistServices}
+            onNavigateConfirmation={handleNavigateConfirmation}
+          />
         </div>
       </div>
     </PageShell>
